@@ -31,8 +31,10 @@ class TimeUtilsTest {
     fun reminderHours_parsesBracketString() {
         assertEquals(listOf(24, 12), parseReminderHours("[24,12]"))
         assertEquals(listOf(24, 12, 6, 1), parseReminderHours("[24, 12, 6, 1]"))
-        assertEquals(listOf(24, 12), parseReminderHours(null))
-        assertEquals(listOf(24, 12), parseReminderHours("garbage"))
+        assertEquals(listOf(24, 12, 6, 1), parseReminderHours(null))
+        assertEquals(listOf(24, 12, 6, 1), parseReminderHours("garbage"))
+        assertEquals(emptyList(), parseReminderHours("[ ]"))
+        assertEquals(listOf(6), parseReminderHours("[99999999999,6]"))
     }
 
     @Test

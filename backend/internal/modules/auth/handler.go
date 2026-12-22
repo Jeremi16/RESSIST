@@ -44,6 +44,7 @@ type CalendarSyncService interface {
 type CalendarProvider interface {
 	GetEnabledProviders(user *models.User) []string
 	FetchProviderAssignments(ctx context.Context, provider string, user *models.User) ([]AssignmentRecord, error)
+	MergeAvailableClassCodes(ctx context.Context, userID string, records []AssignmentRecord)
 }
 
 // Handler handles authentication HTTP requests.
@@ -81,7 +82,7 @@ func (h *Handler) SetSyncService(s CalendarSyncService) {
 func (h *Handler) GoogleLogin(c *gin.Context) {
 	state := uuid.NewString()
 	h.setCookie(c, oauthStateCookieName, state, 600)
-	c.Redirect(http.StatusTemporaryRedirect, h.auth.BuildGoogleLoginURL(state, false))
+	c.Redirect(http.StatusTemporaryRedirect, h.auth.BuildGoogleLoginURL(state))
 }
 
 // GoogleCallback handles OAuth callback.
@@ -380,20 +381,19 @@ func (h *Handler) SyncAfterLogin(c *gin.Context) {
 		}
 	}
 
-	result, err := h.syncUserLMS(ctx, &user, providers)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"synced": false,
-			"error":  "sync_failed",
-			"reason": err.Error(),
+	result, succeeded := h.syncUserLMS(ctx, &user, providers)
+	if succeeded == 0 {
+		// Every provider failed. Reporting success here told the user their
+		// tasks were up to date while nothing had been fetched. Still a 200, like
+		// no_lms_configured: a 5xx makes the mobile app retry the whole fan-out.
+		c.JSON(http.StatusOK, gin.H{
+			"synced":    false,
+			"error":     "sync_failed",
+			"message":   "sync_failed",
+			"reason":    "Semua sumber LMS gagal diambil",
+			"providers": providers,
 		})
 		return
-	}
-
-	// Per-provider timestamps updated inside syncUserLMS; keep global for compat only if at least one succeeded
-	if result.TotalEvents > 0 || len(result.NewAssignments) > 0 {
-		now := time.Now().UTC()
-		h.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", user.ID).Update("lms_last_synced_at", now)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -406,8 +406,9 @@ func (h *Handler) SyncAfterLogin(c *gin.Context) {
 	})
 }
 
-// syncUserLMS syncs assignments from all enabled LMS providers.
-func (h *Handler) syncUserLMS(ctx context.Context, user *models.User, providers []string) (*loginSyncResult, error) {
+// syncUserLMS syncs assignments from all enabled LMS providers and reports how
+// many of them succeeded.
+func (h *Handler) syncUserLMS(ctx context.Context, user *models.User, providers []string) (*loginSyncResult, int) {
 	result := &loginSyncResult{
 		NewAssignments: make([]loginNewAssignment, 0),
 	}
@@ -443,6 +444,7 @@ func (h *Handler) syncUserLMS(ctx context.Context, user *models.User, providers 
 			continue
 		}
 
+		h.calendar.MergeAvailableClassCodes(ctx, user.ID, assignments)
 		result.TotalEvents += len(assignments)
 		result.NewAssignments = append(result.NewAssignments, convertToLoginAssignments(newAssignments)...)
 		successPerProvider[provider] = true
@@ -466,7 +468,7 @@ func (h *Handler) syncUserLMS(ctx context.Context, user *models.User, providers 
 		}
 	}
 
-	return result, nil
+	return result, len(successPerProvider)
 }
 
 // Helper methods
@@ -601,5 +603,3 @@ type loginNewAssignment struct {
 	Deadline time.Time `json:"deadline"`
 	Source   string    `json:"source"`
 }
-
-

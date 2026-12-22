@@ -10,8 +10,6 @@ Tanggung jawab: CRUD settings user (WA/Telegram/Moodle/Google, reminder, muted, 
 |------|-------|
 | `module.go` | `type Module{*Handler}` + `New(db)` |
 | `handler.go` (435 baris) | `GetCurrentUser`, `UpdateCurrentUser`, `DisconnectGoogleClassroom`, `Get/Add/DeleteCourseAliases`, `GenerateTelegramVerifyCode` |
-| `service.go` (31 baris) | Helper tipis (validasi) |
-| `routes.go` | Dipanggil di `router.go:100` (mount di `v1/user`) |
 
 ## Routes
 
@@ -36,7 +34,7 @@ Tanggung jawab: CRUD settings user (WA/Telegram/Moodle/Google, reminder, muted, 
   "moodle_enabled":false,"moodle_calendar_url":null,
   "google_classroom_enabled":false,"google_connected":false,
   "telegram_bot_username":"ressist_bot",
-  "reminder_hours":"[24,12]","morning_briefing":false,
+  "reminder_hours":"[24,12,6,1]","morning_briefing":false,
   "muted_courses":"[]","course_aliases":{},"class_code":null,"available_class_codes":[],
   "lms_last_synced_at":null,"moodle_last_synced_at":null,"google_last_synced_at":null,
   "created_at":"2026-03-13T10:00:00.000Z"
@@ -48,7 +46,6 @@ Tanggung jawab: CRUD settings user (WA/Telegram/Moodle/Google, reminder, muted, 
 ## Validasi
 
 *   `IsLikelyMoodleCalendarURL` (`pkg/urlutil/urlutil.go`) — harus mengandung `moodle` dan `calendar`.
-*   `ValidateWhatsAppNumber` — digits >=10.
 *   Google enable requires `google_access_token != nil`.
 *   `reminder_hours` JSON array valid.
 

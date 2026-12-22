@@ -74,7 +74,7 @@ type Config struct {
 	ApiKeyRateLimitPerMinute int
 	ApiKeyRateLimitBurst     int
 	// ApiKeyDefaultExpiryDays is applied when a caller creates a key without
-	// specifying expires_in_days. 0 = no default expiry (keys live forever).
+	// specifying expires_in_days. 0 or less falls back to 90; every key expires.
 	ApiKeyDefaultExpiryDays int
 
 	// TrustedProxies lists CIDRs whose X-Forwarded-For / X-Real-IP headers are

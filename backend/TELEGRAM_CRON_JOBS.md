@@ -2,8 +2,8 @@
 
 Dokumen ini **sudah usang** dan tidak lagi menggambarkan arsitektur.
 
-*   **Scheduler aktif sekarang:** `bot/internal/scheduler/scheduler.go` — cron WIB `0 7` (briefing) + `0 9/12/18/21/*` (reminders), via `GET /internal/scheduler/*` + `Bot.Send`.
-*   **Legacy scheduler** di `backend/internal/modules/telegram/scheduler.go` + `bot.go` sudah tidak dipanggil (`cmd/api/main.go` tidak polling).
+*   **Scheduler aktif sekarang:** `bot/internal/scheduler/scheduler.go` — cron WIB `0 7` (briefing) + `*/10` (reminders), via `GET /internal/scheduler/*` + `Bot.Send`.
+*   **Legacy scheduler** di `backend/internal/modules/telegram/` sudah dihapus.
 
 Lihat dokumentasi terbaru:
 

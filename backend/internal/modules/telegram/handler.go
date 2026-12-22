@@ -1,15 +1,16 @@
 package telegram
 
 import (
-	"fmt"
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jeremi16/ressist-api/internal/models"
 	"github.com/jeremi16/ressist-api/internal/pkg/classcode"
+	"github.com/jeremi16/ressist-api/internal/pkg/coursealias"
 	"github.com/jeremi16/ressist-api/internal/pkg/text"
 	"github.com/jeremi16/ressist-api/internal/shared/middleware"
 	"gorm.io/gorm"
@@ -23,199 +24,117 @@ type Handler struct {
 
 // NewHandler creates a new telegram Handler.
 func NewHandler(db *gorm.DB, telegramBot *Bot) *Handler {
-	return &Handler{
-		db:  db,
-		bot: telegramBot,
-	}
+	return &Handler{db: db, bot: telegramBot}
 }
 
-// SendTestReminder sends a test reminder to the authenticated user.
-// It tries upcoming assignments in deadline order until one passes user filters
-// (muted/class/keyword). If all are filtered, it sends a DUMMY so the user can
-// still verify the Telegram connection. Filtered-out tasks return filtered:true
-// instead of 500.
+// SendTestReminder sends a reminder for the user's next task. When there is no
+// task, or every task is hidden by the user's own filters, a dummy is sent so
+// the connection can still be checked.
 func (h *Handler) SendTestReminder(c *gin.Context) {
-	userID, ok := middleware.AuthenticatedUserID(c)
+	user, chatID, ok := h.recipient(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 
-	if h.bot == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Telegram bot is not configured on the server"})
+	now := time.Now()
+	var upcoming []models.Event
+	if err := h.pending(c, user.ID).
+		Where("deadline > ?", now).
+		Order("deadline asc").Limit(maxBriefingAssignments).
+		Find(&upcoming).Error; err != nil {
+		log.Printf("[telegram] test reminder query failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "database error"})
 		return
 	}
 
-	wib := time.FixedZone("WIB", 7*3600)
+	message := buildReminderMessage("Tugas Contoh (DUMMY)", "Kelas Contoh", now.Add(24*time.Hour), now)
+	response := gin.H{"success": true, "message": "Test reminder sent successfully (dummy)"}
+	if visible := filterFor(user, upcoming); len(visible) > 0 {
+		next := visible[0]
+		course := coursealias.Apply(text.Dereference(next.Course, "N/A"), coursealias.Parse(user.CourseAliases))
+		message = buildReminderMessage(next.Title, course, next.Deadline, now)
+		response["message"] = "Test reminder sent successfully"
+	} else if len(upcoming) > 0 {
+		response["message"] = "Tugas asli ter-filter, dummy reminder dikirim. Cek Telegram."
+		response["filtered"] = true
+		response["reason"] = "semua tugas disembunyikan oleh filter mata kuliah/kelas"
+	}
 
-	var assignments []models.Event
-	h.db.Where("user_id = ? AND deadline > ?", userID, time.Now()).Order("deadline asc").Limit(10).Find(&assignments)
-
-	// Try each upcoming assignment until one passes filters (SendAssignmentNotification handles muted/class/keyword)
-	var lastFilterErr error
-	for _, a := range assignments {
-		title := a.Title
-		course := text.Dereference(a.Course, "N/A")
-		err := h.bot.SendAssignmentNotification(userID, title, course, a.Deadline.In(wib), a.ClassCode)
-		if err == nil {
-			c.JSON(http.StatusOK, gin.H{"success": true, "message": "Test reminder sent successfully"})
-			return
-		}
-		if isFilterError(err) {
-			lastFilterErr = err
-			continue
-		}
+	if err := h.bot.SendMessage(chatID, message); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send notification", "message": err.Error()})
 		return
 	}
-
-	// All real assignments filtered (or no assignments at all) — send dummy via direct message
-	// Dummy bypasses class/keyword filters but still checks telegram_enabled/chat_id
-	var user models.User
-	if err := h.db.Where("id = ? AND telegram_enabled = ? AND telegram_chat_id IS NOT NULL", userID, true).First(&user).Error; err != nil {
-		// No telegram connection
-		msg := "telegram not connected or not enabled"
-		if lastFilterErr != nil {
-			msg = fmt.Sprintf("semua tugas ter-filter (%s). Hubungkan Telegram untuk dummy test", lastFilterErr.Error())
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
-		return
-	}
-	chatID, _ := strconv.ParseInt(*user.TelegramChatID, 10, 64)
-	dummyDeadline := time.Now().Add(24 * time.Hour).In(wib)
-	dummyMsg := buildTestReminderMessage("Tugas Contoh (DUMMY)", "Kelas Contoh", dummyDeadline)
-	if err := h.bot.SendMessage(chatID, dummyMsg); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send notification", "message": err.Error()})
-		return
-	}
-	if lastFilterErr != nil {
-		c.JSON(http.StatusOK, gin.H{"success": true, "message": "Tugas asli ter-filter, dummy reminder dikirim. Cek Telegram.", "filtered": true, "reason": lastFilterErr.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Test reminder sent successfully (dummy)"})
-}
-
-func isFilterError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "is muted") || strings.Contains(msg, "filtered out") || strings.Contains(msg, "doesn't match keyword")
-}
-
-func buildTestReminderMessage(title, course string, due time.Time) string {
-	d := time.Until(due)
-	hours := int(d.Hours())
-	if hours < 0 {
-		hours = 0
-	}
-	emoji := "📌"
-	switch {
-	case hours <= 3:
-		emoji = "🚨"
-	case hours <= 12:
-		emoji = "⚠️"
-	}
-	return fmt.Sprintf(
-		"%s *Pengingat Tugas*\n\n📚 *Kelas:* %s\n📝 *Tugas:* %s\n⏰ *Deadline:* %s WIB\n⏳ *Sisa Waktu:* %s\n\nAyo segera dikerjakan! 💪\n\n🌐 *Detail:* [ressist.web.id](https://ressist.web.id)",
-		emoji, escapeMarkdown(course), escapeMarkdown(title), due.Format("Monday, 2 Jan 2006 15:04 WIB"), reminderDayLabel(due, d, hours),
-	)
+	c.JSON(http.StatusOK, response)
 }
 
 // SendMorningBriefing sends a morning briefing to the authenticated user.
 func (h *Handler) SendMorningBriefing(c *gin.Context) {
+	user, chatID, ok := h.recipient(c)
+	if !ok {
+		return
+	}
+
+	now := time.Now().In(wib)
+	endOfNextDay := time.Date(now.Year(), now.Month(), now.Day()+1, 23, 59, 59, 0, wib)
+	var events []models.Event
+	if err := h.pending(c, user.ID).
+		Where("deadline BETWEEN ? AND ?", now, endOfNextDay).
+		Order("deadline asc").Limit(maxBriefingAssignments + 1).
+		Find(&events).Error; err != nil {
+		// Without this check a failed query was announced as "all done".
+		log.Printf("[telegram] briefing query failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "database error"})
+		return
+	}
+	more := len(events) > maxBriefingAssignments
+	if more {
+		events = events[:maxBriefingAssignments]
+	}
+
+	message := buildMorningBriefingMessage(user.Name, filterFor(user, events), coursealias.Parse(user.CourseAliases), more, now)
+	if err := h.bot.SendMessage(chatID, message); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send morning briefing", "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Morning briefing sent successfully"})
+}
+
+// recipient resolves the caller and their chat, or writes the error response.
+func (h *Handler) recipient(c *gin.Context) (*models.User, int64, bool) {
 	userID, ok := middleware.AuthenticatedUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
+		return nil, 0, false
 	}
-
 	if h.bot == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Telegram bot is not configured on the server"})
-		return
+		return nil, 0, false
 	}
-
 	var user models.User
-	err := h.db.Where("id = ? AND telegram_enabled = ? AND telegram_chat_id IS NOT NULL", userID, true).First(&user).Error
+	err := h.db.WithContext(c.Request.Context()).
+		Where("id = ? AND telegram_enabled = ? AND telegram_chat_id IS NOT NULL", userID, true).
+		First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "telegram not connected or not enabled"})
+		return nil, 0, false
+	}
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "telegram not connected or not enabled"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "database error"})
-		}
-		return
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "database error"})
+		return nil, 0, false
 	}
-
-	if user.TelegramChatID == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "telegram chat ID not found"})
-		return
-	}
-
-	chatID, _ := strconv.ParseInt(*user.TelegramChatID, 10, 64)
-
-	wib := time.FixedZone("WIB", 7*3600)
-	now := time.Now().In(wib)
-	endOfNextDay := time.Date(now.Year(), now.Month(), now.Day()+1, 23, 59, 59, 0, wib)
-
-	// Bound the pre-send query. This builds one message body from every
-	// pending event in the window; unbounded, a user with a large backlog
-	// produces a payload Telegram will reject (4096 char limit) after the
-	// whole set was materialised.
-	var allAssignments []models.Event
-	h.db.WithContext(c.Request.Context()).Where("user_id = ? AND ((status = ? OR status IS NULL OR status = '') AND completed = ?) AND deadline BETWEEN ? AND ?", userID, "pending", false, now, endOfNextDay).Order("deadline asc").Limit(maxBriefingAssignments).Find(&allAssignments)
-
-	assignments := classcode.FilterWithCourseClass(allAssignments, user.MutedCourses, user.ClassCode, user.CourseKeywordFilters, user.CourseClassFilters)
-
-	message := buildMorningBriefingMessage(user.Name, assignments)
-	err = h.bot.SendMessage(chatID, message)
+	chatID, err := strconv.ParseInt(*user.TelegramChatID, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "failed to send morning briefing",
-			"message": err.Error(),
-		})
-		return
+		c.JSON(http.StatusBadRequest, gin.H{"error": "telegram chat id is invalid, please reconnect"})
+		return nil, 0, false
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "Morning briefing sent successfully",
-	})
+	return &user, chatID, true
 }
 
-func buildMorningBriefingMessage(userName string, assignments []models.Event) string {
-	wib := time.FixedZone("WIB", 7*3600)
-	now := time.Now().In(wib)
-
-	message := fmt.Sprintf("☀️ *Selamat Pagi, %s!*\n\n", escapeMarkdown(userName))
-	message += fmt.Sprintf("📅 %s\n\n", now.Format("Monday, 2 January 2006"))
-	message += "📚 *Tugas yang Belum Dikerjakan:*\n\n"
-
-	if len(assignments) == 0 {
-		message += "Yeay! Semua tugas sudah selesai. Santai dulu yuk! ☕\n\n"
-	} else {
-		for i, a := range assignments {
-			course := "N/A"
-			if a.Course != nil {
-				course = *a.Course
-			}
-			deadlineWIB := a.Deadline.In(wib)
-			message += fmt.Sprintf("%d. *%s*\n", i+1, escapeMarkdown(a.Title))
-			message += fmt.Sprintf("   📖 %s\n", escapeMarkdown(course))
-			message += fmt.Sprintf("   ⏰ %s\n\n", deadlineWIB.Format("Monday, 2 Jan 15:04"))
-		}
-	}
-
-	message += briefingOverflowNote(len(assignments))
-	message += "Semangat belajarnya! 💪\n\n"
-	message += "🌐 *Cek detail di:* [ressist.web.id](https://ressist.web.id)"
-	return message
+func (h *Handler) pending(c *gin.Context, userID string) *gorm.DB {
+	return h.db.WithContext(c.Request.Context()).
+		Where("user_id = ? AND (status = ? OR status IS NULL OR status = '') AND (completed IS NULL OR completed = ?)", userID, "pending", false)
 }
 
-// briefingOverflowNote is appended when the query was truncated, so the user
-// knows the list is incomplete rather than believing they have no other tasks.
-func briefingOverflowNote(shown int) string {
-	if shown < maxBriefingAssignments {
-		return ""
-	}
-	return "\n\n_…dan tugas lainnya. Buka dashboard untuk daftar lengkap._"
+func filterFor(user *models.User, events []models.Event) []models.Event {
+	return classcode.FilterWithCourseClass(events, user.MutedCourses, user.ClassCode, user.CourseKeywordFilters, user.CourseClassFilters)
 }

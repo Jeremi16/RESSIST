@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "start": "bun run server/index.ts",
     "lint": "tsc --noEmit",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "keywords": [
     "moodle",

@@ -14,9 +14,9 @@ import (
 
 // Service handles batch LMS sync.
 type Service struct {
-	cfg   *config.Config
-	db    *gorm.DB
-	cal   *calendar.Service
+	cfg *config.Config
+	db  *gorm.DB
+	cal *calendar.Service
 }
 
 // New creates a new lmssync Service.
@@ -24,7 +24,12 @@ func New(cfg *config.Config, db *gorm.DB, cal *calendar.Service) *Service {
 	return &Service{cfg: cfg, db: db, cal: cal}
 }
 
-// SyncBatch syncs all users whose LMS needs sync (per-provider 24h window).
+// syncInterval is shorter than the daily cron on purpose. With 24 hours, a user
+// whose last sync finished seconds after the tick was still "fresh" at the next
+// one and was only synced every other day.
+const syncIntervalHours = 20
+
+// SyncBatch syncs all users whose LMS needs sync (per-provider syncInterval).
 func (s *Service) SyncBatch(ctx context.Context) {
 	batchSize := s.cfg.LMSSyncBatchSize
 	if batchSize <= 0 {
@@ -47,23 +52,26 @@ func (s *Service) SyncBatch(ctx context.Context) {
 	// The claim is 15 minutes, comfortably longer than the 10-minute cron
 	// timeout, so a replica that dies mid-batch releases its users
 	// automatically on the next tick.
+	// Only providers GetEnabledProviders would sync are considered. A user with
+	// Moodle switched on but no URL never gets a timestamp, so they would be
+	// claimed first on every tick and crowd out the others.
 	claimMinutes := 15
 	var users []models.User
 	err := s.db.WithContext(ctx).Raw(`
 			UPDATE users SET sync_claimed_until = NOW() + make_interval(mins => ?)
 			WHERE id IN (
 				SELECT id FROM users
-				WHERE (moodle_enabled = true OR google_classroom_enabled = true)
-				  AND (sync_claimed_until IS NULL OR sync_claimed_until < NOW())
+				WHERE (sync_claimed_until IS NULL OR sync_claimed_until < NOW())
 				  AND (
-				        (moodle_enabled = true AND (moodle_last_synced_at IS NULL OR moodle_last_synced_at < NOW() - INTERVAL '24 hours'))
-				     OR (google_classroom_enabled = true AND (google_classroom_last_synced_at IS NULL OR google_classroom_last_synced_at < NOW() - INTERVAL '24 hours'))
-				     OR (lms_last_synced_at IS NULL AND moodle_last_synced_at IS NULL AND google_classroom_last_synced_at IS NULL)
+				        (moodle_enabled = true AND COALESCE(moodle_calendar_url, '') <> ''
+				         AND (moodle_last_synced_at IS NULL OR moodle_last_synced_at < NOW() - make_interval(hours => ?)))
+				     OR (google_classroom_enabled = true AND COALESCE(google_access_token, '') <> ''
+				         AND (google_classroom_last_synced_at IS NULL OR google_classroom_last_synced_at < NOW() - make_interval(hours => ?)))
 				  )
 				ORDER BY COALESCE(LEAST(moodle_last_synced_at, google_classroom_last_synced_at), lms_last_synced_at) ASC NULLS FIRST
 				LIMIT ? FOR UPDATE SKIP LOCKED
 			)
-			RETURNING *`, claimMinutes, batchSize).Scan(&users).Error
+			RETURNING *`, claimMinutes, syncIntervalHours, syncIntervalHours, batchSize).Scan(&users).Error
 	if err != nil {
 		log.Printf("[lmssync] claim batch failed: %v", err)
 		return
@@ -105,11 +113,6 @@ func (s *Service) SyncBatch(ctx context.Context) {
 
 			providers := s.cal.GetEnabledProviders(&user)
 			if len(providers) == 0 {
-				// Still update timestamp to avoid re-pick
-				now := time.Now().UTC()
-				s.db.WithContext(pctx).Model(&models.User{}).Where("id = ?", user.ID).Updates(map[string]interface{}{
-					"lms_last_synced_at": now,
-				})
 				return
 			}
 
@@ -131,10 +134,7 @@ func (s *Service) SyncBatch(ctx context.Context) {
 	wg.Wait()
 	log.Printf("[lmssync] daily sync done: users=%d success=%d failed=%d", len(users), successCount, failCount)
 
-	// If batch was full, there may be more users — caller can loop, but for daily 07:00 one batch is usually enough.
-	// If needed, recursively sync next batch
 	if len(users) == batchSize {
-		log.Printf("[lmssync] batch full, checking for more users...")
-		// Avoid infinite recursion — only one extra batch per tick to prevent long blocking at 07:00
+		log.Printf("[lmssync] batch full (%d); remaining users wait for the next tick", batchSize)
 	}
 }

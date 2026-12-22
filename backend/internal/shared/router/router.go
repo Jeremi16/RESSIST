@@ -13,9 +13,9 @@ import (
 	"github.com/jeremi16/ressist-api/internal/modules/apikey"
 	"github.com/jeremi16/ressist-api/internal/modules/assignment"
 	"github.com/jeremi16/ressist-api/internal/modules/auth"
+	"github.com/jeremi16/ressist-api/internal/modules/botservice"
 	"github.com/jeremi16/ressist-api/internal/modules/calendar"
 	"github.com/jeremi16/ressist-api/internal/modules/course"
-	"github.com/jeremi16/ressist-api/internal/modules/botservice"
 	"github.com/jeremi16/ressist-api/internal/modules/telegram"
 	"github.com/jeremi16/ressist-api/internal/modules/user"
 	"github.com/jeremi16/ressist-api/internal/shared/docs"
@@ -44,7 +44,7 @@ func noStoreForCredentialedResponses() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Pragma", "no-cache")
-		c.Header("Vary", "X-API-Key, Authorization")
+		c.Header("Vary", "X-API-Key, Authorization, Origin")
 		c.Next()
 	}
 }
@@ -97,7 +97,7 @@ func New(
 		customOriginSet[o] = struct{}{}
 	}
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     cfg.AllowedOrigins,
+		AllowOrigins: cfg.AllowedOrigins,
 		AllowOriginFunc: func(origin string) bool {
 			_, ok := customOriginSet[origin]
 			return ok
@@ -224,7 +224,7 @@ func New(
 
 	// Assignments — GET via API key / JWT / bot service, complete via JWT / bot service
 	assignmentGroup := v1.Group("/assignments")
-	assignmentGroup.GET("", preAuthRateLimit, middleware.BotOrAPIKeyOrJWT(tokenParser, apiKeyValidator, cfg.BotServiceToken), apiKeyRateLimit, assignmentModule.Handler.GetAssignments)
+	assignmentGroup.GET("", middleware.ExceptBot(cfg.BotServiceToken, preAuthRateLimit), middleware.BotOrAPIKeyOrJWT(tokenParser, apiKeyValidator, cfg.BotServiceToken), apiKeyRateLimit, assignmentModule.Handler.GetAssignments)
 	assignmentGroup.POST("/complete", middleware.BotOrAccessToken(tokenParser, cfg.BotServiceToken), assignmentModule.Handler.CompleteAssignment)
 
 	// Cheap terminal 404. Keeping this explicit means unmatched requests do

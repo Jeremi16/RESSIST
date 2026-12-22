@@ -29,7 +29,7 @@ import androidx.glance.text.TextStyle
 import id.ac.itera.ressist.MainActivity
 import id.ac.itera.ressist.data.repository.AssignmentRepository
 import id.ac.itera.ressist.domain.model.Assignment
-import id.ac.itera.ressist.reminders.ReminderScheduler
+import id.ac.itera.ressist.reminders.formatCountdown
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import org.koin.core.component.KoinComponent
@@ -51,7 +51,6 @@ class TugasWidget : GlanceAppWidget(), KoinComponent {
     }
 
     private val assignments: AssignmentRepository by inject()
-    private val scheduler: ReminderScheduler by inject()
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val now = Clock.System.now()
@@ -100,7 +99,7 @@ class TugasWidget : GlanceAppWidget(), KoinComponent {
                 style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp),
             )
             Text(
-                "${task.course ?: "Tugas"} • ${scheduler.formatCountdown(task.deadline, now)}",
+                "${task.course ?: "Tugas"} • ${formatCountdown(task.deadline, now)}",
                 maxLines = 1,
                 style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
             )

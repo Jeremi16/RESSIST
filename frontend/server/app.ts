@@ -3,13 +3,14 @@
 // - Lokal: bun run server/index.ts (port 3001, di-proxy vite.config.ts)
 // - Vercel: api/index.ts (Functions, Node runtime — tanpa API Bun)
 import { Hono, type Context } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import {
   applyBackendAuthCookies,
   callBackendAsUser,
+  forgetAccess,
+  readSetCookie,
 } from "./lib/backend-auth";
 import {
-  COOKIE_NAME,
   REFRESH_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
   clearSession,
@@ -48,16 +49,26 @@ async function proxy(
   return c.json(result.body, result.status as 200);
 }
 
+/** Body JSON, atau null bila bukan objek JSON yang sah. */
+async function jsonBody(c: Context): Promise<Record<string, unknown> | null> {
+  const body: unknown = await c.req.json().catch(() => null);
+  return body !== null && typeof body === "object" && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : null;
+}
+
+async function proxyJson(c: Context, path: string, method: "POST" | "PUT") {
+  const body = await jsonBody(c);
+  if (!body) return c.json({ error: "Invalid JSON body" }, 400);
+  return proxy(c, path, { method, body });
+}
+
 // ---------- assignments ----------
 app.get("/assignments", (c) => proxy(c, "/v1/assignments", { method: "GET" }));
 
 app.post("/assignments/complete", async (c) => {
-  let body: { assignment_id?: string };
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: "Internal server error" }, 500);
-  }
+  const body = await jsonBody(c);
+  if (!body) return c.json({ error: "Invalid JSON body" }, 400);
   if (!body.assignment_id) {
     return c.json({ error: "assignment_id is required" }, 400);
   }
@@ -73,10 +84,7 @@ app.get("/courses", (c) => proxy(c, "/v1/courses", { method: "GET" }));
 // ---------- user ----------
 app.get("/user", (c) => proxy(c, "/v1/user", { method: "GET" }));
 
-app.put("/user", async (c) => {
-  const body = await c.req.json();
-  return proxy(c, "/v1/user", { method: "PUT", body });
-});
+app.put("/user", (c) => proxyJson(c, "/v1/user", "PUT"));
 
 app.post("/user/google/disconnect", (c) =>
   proxy(c, "/v1/user/google/disconnect", { method: "POST" }),
@@ -98,12 +106,7 @@ app.get("/test-calendar", (c) => {
   return proxy(c, path, { method: "GET" });
 });
 
-app.post("/test-calendar", async (c) => {
-  const body = await c.req.json();
-  return proxy(c, "/v1/calendar/test", { method: "POST", body });
-});
-
-app.get("/calendar/raw", (c) => proxy(c, "/v1/calendar/raw", { method: "GET" }));
+app.post("/test-calendar", (c) => proxyJson(c, "/v1/calendar/test", "POST"));
 
 // ---------- telegram ----------
 app.post("/telegram/test-briefing", (c) =>
@@ -114,36 +117,25 @@ app.post("/telegram/test-reminder", (c) =>
   proxy(c, "/v1/telegram/test-reminder", { method: "POST" }),
 );
 
-// ---------- legacy direct-DB (dulu prisma+baileys di frontend) ----------
-// WhatsApp/Telegram testing sekarang milik backend Go; stub eksplisit agar UI
-// lama (WhatsAppQR/WhatsAppTest) gagal dengan pesan jelas, bukan 404.
-app.all("/test-whatsapp", (c) =>
-  c.json(
-    { error: "whatsapp testing moved to backend — endpoint deprecated" },
-    501,
-  ),
-);
-app.all("/test-telegram", (c) =>
-  c.json(
-    { error: "telegram testing moved to backend — endpoint deprecated" },
-    501,
-  ),
-);
-
 // ---------- auth: google ----------
 // Beda domain (frontend vercel.app, backend railway.app) fix:
 // Backend set-cookie di domain backend tidak akan terbawa ke frontend.
 // Jadi login & callback di-proxy via BFF agar cookie di-set di domain frontend.
 // Lihat: handler.go:347 setCookie domain=COOKIE_DOMAIN -> butuh proxy.
 
-function getSetCookieHeaders(res: Response): string[] {
-  // Node 18+/Vercel: Headers.getSetCookie() ada; fallback ke get("set-cookie")
-  const anyHeaders = res.headers as unknown as { getSetCookie?: () => string[] };
-  if (typeof anyHeaders.getSetCookie === "function") {
-    return anyHeaders.getSetCookie();
-  }
-  const single = res.headers.get("set-cookie");
-  return single ? [single] : [];
+const authCookieAttrs = (maxAge: number) => ({
+  httpOnly: true,
+  path: "/",
+  secure: isProduction(),
+  sameSite: "lax" as const,
+  maxAge,
+  ...(getCookieDomain() ? { domain: getCookieDomain() } : {}),
+});
+
+/** Backend tak terjangkau saat navigasi penuh: tampilkan pesan, bukan JSON. */
+function loginFailed(c: Context, error: unknown) {
+  console.error("[auth] backend unreachable:", error);
+  return c.redirect(`${getAppBaseUrl()}/login?reason=server_unreachable`, 302);
 }
 
 app.get("/auth/google/login", async (c) => {
@@ -154,33 +146,26 @@ app.get("/auth/google/login", async (c) => {
     return c.redirect(`${getAppBaseUrl()}/dashboard`, 302);
   }
   const backendUrl = `${getBackendBaseUrl()}/v1/auth/google/login`;
-  const res = await fetch(backendUrl, {
-    method: "GET",
-    redirect: "manual",
-    headers: {
-      "User-Agent": c.req.header("user-agent") || "ressist-frontend",
-      "X-Forwarded-For": c.req.header("x-forwarded-for") || "",
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(backendUrl, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        "User-Agent": c.req.header("user-agent") || "ressist-frontend",
+        "X-Forwarded-For": c.req.header("x-forwarded-for") || "",
+      },
+    });
+  } catch (error) {
+    return loginFailed(c, error);
+  }
 
   // Forward oauth_state cookie dari backend ke domain frontend
-  for (const sc of getSetCookieHeaders(res)) {
-    const m = sc.match(/oauth_state=([^;]+)/);
-    if (m?.[1]) {
-      setCookie(c, "oauth_state", m[1], {
-        httpOnly: true,
-        path: "/",
-        secure: isProduction(),
-        sameSite: "lax",
-        maxAge: 600,
-        ...(getCookieDomain() ? { domain: getCookieDomain() } : {}),
-      });
-    }
-  }
+  const state = readSetCookie(res.headers, "oauth_state");
+  if (state) setCookie(c, "oauth_state", state, authCookieAttrs(600));
 
   const location = res.headers.get("location");
   if (location) {
-    console.log(`[auth/login] backend redirect_uri state set, location=${location.slice(0,150)} cookies=${getSetCookieHeaders(res).join("|").slice(0,200)}`);
     return c.redirect(location, 302);
   }
   // fallback: biarkan browser redirect langsung ke backend
@@ -196,43 +181,35 @@ app.get("/auth/google/callback", async (c) => {
 
   // Forward cookies (oauth_state) dari frontend ke backend
   const cookieHeader = c.req.header("cookie") ?? "";
-  const res = await fetch(target.toString(), {
-    method: "GET",
-    redirect: "manual",
-    headers: {
-      Cookie: cookieHeader,
-      "User-Agent": c.req.header("user-agent") || "ressist-frontend",
-      "X-Forwarded-For": c.req.header("x-forwarded-for") || "",
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(target.toString(), {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        Cookie: cookieHeader,
+        "User-Agent": c.req.header("user-agent") || "ressist-frontend",
+        "X-Forwarded-For": c.req.header("x-forwarded-for") || "",
+      },
+    });
+  } catch (error) {
+    return loginFailed(c, error);
+  }
 
   // Capture refresh_token yang di-set backend, lalu set ulang di domain frontend
-  for (const sc of getSetCookieHeaders(res)) {
-    const refreshMatch = sc.match(/refresh_token=([^;]+)/);
-    if (refreshMatch?.[1]) {
-      setCookie(c, REFRESH_COOKIE_NAME, refreshMatch[1], {
-        httpOnly: true,
-        path: "/",
-        secure: isProduction(),
-        sameSite: "lax",
-        maxAge: SESSION_MAX_AGE_SECONDS,
-        ...(getCookieDomain() ? { domain: getCookieDomain() } : {}),
-      });
-    }
-    // oauth_state di-clear backend setelah validasi -> hapus juga di frontend
-    if (sc.includes("oauth_state=") && sc.match(/Max-Age=0|Expires=Thu, 01 Jan 1970/i)) {
-      const domain = getCookieDomain();
-      if (domain) {
-        // deleteCookie via setCookie maxAge 0 tidak ada di hono, pakai header manual
-        c.header("Set-Cookie", `oauth_state=; Path=/; Max-Age=0; ${domain ? `Domain=${domain}; ` : ""}SameSite=Lax`);
-      }
-    }
+  const refreshToken = readSetCookie(res.headers, REFRESH_COOKIE_NAME);
+  if (refreshToken) {
+    setCookie(c, REFRESH_COOKIE_NAME, refreshToken, authCookieAttrs(SESSION_MAX_AGE_SECONDS));
   }
+  // State sekali pakai: apa pun hasilnya, login berikutnya membuat yang baru.
+  const domain = getCookieDomain();
+  deleteCookie(c, "oauth_state", { path: "/", ...(domain ? { domain } : {}) });
 
   const location = res.headers.get("location");
   if (location) {
     if (location.includes("state_mismatch")) {
-      console.error(`[auth/callback] state_mismatch: incoming cookie=${cookieHeader.slice(0,120)} backend_status=${res.status} forwarded_cookies=${getSetCookieHeaders(res).join("|").slice(0,300)}`);
+      // Jangan log nilainya: header cookie memuat token sesi.
+      console.error(`[auth/callback] state_mismatch: state cookie ${getCookie(c, "oauth_state") ? "present" : "missing"}`);
     }
     return c.redirect(location, 302);
   }
@@ -261,13 +238,13 @@ app.post("/auth/register", (c) =>
 
 // ---------- auth: logout ----------
 async function revokeBackendSession(c: Context) {
-  const cookieHeader = c.req.header("cookie") ?? "";
-  const match = cookieHeader.match(/refresh_token=([^;]+)/);
-  if (!match?.[1]) return;
+  const refreshToken = getCookie(c, REFRESH_COOKIE_NAME);
+  if (!refreshToken) return;
+  forgetAccess(refreshToken);
   try {
     await fetch(`${getBackendBaseUrl()}/v1/auth/logout`, {
       method: "POST",
-      headers: { Cookie: `${REFRESH_COOKIE_NAME}=${match[1]}` },
+      headers: { Cookie: `${REFRESH_COOKIE_NAME}=${refreshToken}` },
     });
   } catch {
     // best effort
@@ -296,68 +273,17 @@ app.get("/auth/status", (c) => {
 
 // ---------- auth: backend sync ( dipakai Login ?auth=success ) ----------
 app.post("/auth/backend/sync", async (c) => {
-  const cookieHeader = c.req.header("cookie") ?? "";
-  const incomingRefresh = cookieHeader.match(/refresh_token=([^;]+)/)?.[1];
-
-  if (!incomingRefresh) {
-    applyBackendAuthCookies(c, { status: 401 });
-    return c.json({ error: "missing backend refresh token" }, 401);
+  // Refresh, dedupe, cache, dan bedanya "sesi mati" vs "backend sibuk"
+  // ditangani callBackendAsUser; hanya 401 yang menghapus cookie.
+  const result = await callBackendAsUser(c, "/v1/auth/me");
+  applyBackendAuthCookies(c, result);
+  if (result.status !== 200) {
+    return c.json({ error: "failed to sync backend session" }, result.status as 401);
   }
+  const me = result.body as { id?: string; email?: string } | null;
+  if (!me?.id) return c.json({ error: "backend user profile is invalid" }, 502);
 
-  const backendBaseUrl = getBackendBaseUrl();
-  const refreshResponse = await fetch(`${backendBaseUrl}/v1/auth/refresh`, {
-    method: "POST",
-    headers: {
-      Cookie: `${REFRESH_COOKIE_NAME}=${incomingRefresh}`,
-      "User-Agent": c.req.header("user-agent") || "ressist-frontend",
-      "X-Forwarded-For": c.req.header("x-forwarded-for") || "",
-    },
-  });
-
-  if (!refreshResponse.ok) {
-    applyBackendAuthCookies(c, { status: 401 });
-    return c.json({ error: "failed to refresh backend session" }, 401);
-  }
-
-  const refreshData = (await refreshResponse.json()) as {
-    access_token?: string;
-  };
-  if (!refreshData.access_token) {
-    applyBackendAuthCookies(c, { status: 401 });
-    return c.json({ error: "missing access token from backend" }, 401);
-  }
-
-  const meResponse = await fetch(`${backendBaseUrl}/v1/auth/me`, {
-    headers: { Authorization: `Bearer ${refreshData.access_token}` },
-  });
-  if (!meResponse.ok) {
-    applyBackendAuthCookies(c, { status: 401 });
-    return c.json({ error: "failed to fetch backend user profile" }, 401);
-  }
-
-  const meData = (await meResponse.json()) as { id: string; email?: string };
-  if (!meData.id) {
-    applyBackendAuthCookies(c, { status: 401 });
-    return c.json({ error: "backend user profile is invalid" }, 401);
-  }
-
-  createSession(c, { userId: meData.id, email: meData.email || "" });
-
-  // Backend bisa mengirim beberapa header Set-Cookie — baca semuanya agar
-  // token hasil rotasi tidak hilang (cookie hilang = sesi mati saat grace habis).
-  const rotated = getSetCookieHeaders(refreshResponse)
-    .map((sc) => sc.match(/refresh_token=([^;]+)/)?.[1])
-    .find(Boolean);
-  if (rotated) {
-    setCookie(c, REFRESH_COOKIE_NAME, rotated, {
-      httpOnly: true,
-      path: "/",
-      secure: isProduction(),
-      sameSite: "lax",
-      maxAge: SESSION_MAX_AGE_SECONDS,
-    });
-  }
-
+  createSession(c, { userId: me.id, email: me.email || "" });
   return c.json({ success: true });
 });
 
@@ -370,22 +296,9 @@ app.post("/auth/backend/sync-lms", (c) =>
 
 // ---------- api keys (manage via website, JWT only) ----------
 app.get("/api-keys", (c) => proxy(c, "/v1/api-keys", { method: "GET" }));
-app.post("/api-keys", async (c) => {
-  const body = await c.req.json();
-  return proxy(c, "/v1/api-keys", { method: "POST", body });
-});
+app.post("/api-keys", (c) => proxyJson(c, "/v1/api-keys", "POST"));
 app.delete("/api-keys/:id", (c) =>
-  proxy(c, `/v1/api-keys/${c.req.param("id")}`, { method: "DELETE" }),
+  proxy(c, `/v1/api-keys/${encodeURIComponent(c.req.param("id"))}`, { method: "DELETE" }),
 );
-
-// ---------- debug (dev only) ----------
-app.get("/debug/cookies", (c) => {
-  const cookieHeader = c.req.header("cookie") ?? "";
-  const names = cookieHeader
-    .split(";")
-    .map((p) => p.trim().split("=")[0])
-    .filter(Boolean);
-  return c.json({ cookies: names, sessionCookie: COOKIE_NAME });
-});
 
 export default app;

@@ -7,14 +7,14 @@ import { useEffect, useState } from "react";
 // Fallback saat GitHub API tak terjangkau / rate-limit. WAJIB sinkron dengan
 // mobile-kmp/androidApp/build.gradle.kts (versionCode/versionName) dan nama
 // file rilis RESSIST-MOBILE: ressist-X.Y.Z-codeN-release.apk.
-export const FALLBACK_VERSION = "v0.4.1";
-export const FALLBACK_NAME = "ressist-0.4.1-code17-release.apk";
-export const FALLBACK_SIZE_BYTES = 3_282_042;
-export const FALLBACK_RELEASED_ISO = "2026-10-04";
+export const FALLBACK_VERSION = "v0.4.7";
+export const FALLBACK_NAME = "ressist-0.4.7-code23-release.apk";
+export const FALLBACK_SIZE_BYTES = 3_966_190;
+export const FALLBACK_RELEASED_ISO = "2026-11-04";
 // SHA asli FALLBACK_NAME dari SHA256SUMS.txt rilisnya. Hanya ditampilkan bila
 // file yang ditawarkan memang FALLBACK_NAME.
 export const FALLBACK_SHA256 =
-  "84cbf968eb9023ed2f026738f6e32485d3ac1f17a3d81e1ddbbf87aa4046a9e0";
+  "535147653d76ec96bc90294945543b8d17698027aae5872671db0f41aef74ceb";
 
 export const RELEASES_REPO = "Jeremi16/RESSIST-MOBILE";
 const LATEST_API = `https://api.github.com/repos/${RELEASES_REPO}/releases/latest`;
@@ -48,6 +48,8 @@ type GithubAsset = {
   name?: string;
   browser_download_url?: string;
   size?: number;
+  /** "sha256:<hex>", dihitung GitHub saat upload. */
+  digest?: string | null;
 };
 
 function readCache(): LatestRelease | null {
@@ -71,7 +73,7 @@ function writeCache(data: LatestRelease) {
 
 let inflight: Promise<LatestRelease | null> | null = null;
 
-async function fetchLatest(): Promise<LatestRelease | null> {
+export async function fetchLatest(): Promise<LatestRelease | null> {
   const res = await fetch(LATEST_API, {
     headers: { Accept: "application/vnd.github+json" },
   });
@@ -90,7 +92,9 @@ async function fetchLatest(): Promise<LatestRelease | null> {
     sizeBytes: apk.size ?? 0,
     releasedIso: json.published_at ?? "",
     htmlUrl: json.html_url ?? FALLBACK_RELEASE.htmlUrl,
-    sha256: apk.name === FALLBACK_NAME ? FALLBACK_SHA256 : null,
+    sha256:
+      /^sha256:([0-9a-f]{64})$/.exec(apk.digest ?? "")?.[1] ??
+      (apk.name === FALLBACK_NAME ? FALLBACK_SHA256 : null),
     live: true,
   };
   writeCache(data);

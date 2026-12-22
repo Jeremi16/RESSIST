@@ -47,6 +47,13 @@ class SyncWorker(context: Context, params: WorkerParameters) :
 
         // 1. Force LMS — sumber utama newAssignments.
         val sync = runCatching { auth.sync() }
+        if (sync.getOrNull()?.failed == true) {
+            // Moodle/Classroom tak terjangkau: jangan dicatat sebagai sukses.
+            // Fallback preview akan menghubungi LMS yang sama, jadi dilewati.
+            runCatching { scheduler.rescheduleAll() }
+            runCatching { prefs.setLastFail(now) }
+            return if (runAttemptCount < 3) Result.retry() else Result.success()
+        }
         if (sync.isSuccess) {
             val items = sync.getOrNull()?.newAssignments.orEmpty()
             handleNewAssignments(items, notify)

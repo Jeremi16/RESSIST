@@ -61,7 +61,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 val countdown = if (task.deadline <= now) {
                     "deadline sudah lewat"
                 } else {
-                    scheduler.formatCountdown(task.deadline, now)
+                    formatCountdown(task.deadline, now)
                 }
                 NotificationHelper.notify(
                     context, id, title, "${task.course ?: "Tugas"} • $countdown", assignmentId,

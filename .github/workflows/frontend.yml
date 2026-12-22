@@ -1,0 +1,37 @@
+name: frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      # Test membandingkan dengan file ini.
+      - "backend/internal/modules/auth/handler.go"
+      - "mobile-kmp/androidApp/build.gradle.kts"
+      - ".github/workflows/frontend.yml"
+  pull_request:
+    paths:
+      - "frontend/**"
+      # Test membandingkan dengan file ini.
+      - "backend/internal/modules/auth/handler.go"
+      - "mobile-kmp/androidApp/build.gradle.kts"
+      - ".github/workflows/frontend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: frontend/package.json
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - run: bun run build

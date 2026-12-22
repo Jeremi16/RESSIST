@@ -2,16 +2,15 @@ package classcode
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/jeremi16/ressist-api/internal/models"
+	"github.com/jeremi16/ressist-api/internal/pkg/jsonfield"
 	"github.com/jeremi16/ressist-api/internal/pkg/text"
 )
 
 var (
-	bracketCodeRe = regexp.MustCompile(`\[([A-Za-z0-9]{1,8})\]`)
-	parenCodeRe   = regexp.MustCompile(`\(([A-Za-z0-9]{1,8})\)`)
+	bracketedRe = regexp.MustCompile(`\[([A-Za-z0-9_-]{1,8})\]|\(([A-Za-z0-9_-]{1,8})\)`)
 	// UTS/UAS dari LMS bukan tugas yang dikumpulkan; jangan tampil sebagai tugas.
 	examTitleRe = regexp.MustCompile(`(?i)\b(uts|uas)\b|ujian\s+(tengah|akhir)\s+semester|mid\s*-?\s*(term|semester)\s+exam|final\s+exam`)
 )
@@ -21,218 +20,90 @@ func IsExamTitle(title string) bool {
 	return examTitleRe.MatchString(title)
 }
 
-func ParseArray(jsonStr string) []string {
-	codes := make([]string, 0)
-	if strings.TrimSpace(jsonStr) == "" || jsonStr == "[]" {
-		return codes
-	}
-	trimmed := strings.TrimSpace(jsonStr)
-	trimmed = strings.TrimPrefix(trimmed, "[")
-	trimmed = strings.TrimSuffix(trimmed, "]")
-	if trimmed == "" {
-		return codes
-	}
-	parts := strings.Split(trimmed, ",")
-	for _, part := range parts {
-		code := strings.Trim(strings.TrimSpace(part), `"`)
-		if code != "" {
-			codes = append(codes, code)
-		}
-	}
-	return codes
-}
+// ParseArray reads a stored JSON array of strings.
+func ParseArray(jsonStr string) []string { return jsonfield.Strings(jsonStr) }
 
+// ToJSON encodes codes as a JSON array.
 func ToJSON(codes []string) string {
 	if len(codes) == 0 {
 		return "[]"
 	}
-	var sb strings.Builder
-	sb.WriteString("[")
-	for i, code := range codes {
-		if i > 0 {
-			sb.WriteString(",")
-		}
-		sb.WriteString(strconv.Quote(code))
-	}
-	sb.WriteString("]")
-	return sb.String()
+	return jsonfield.Marshal(codes)
 }
 
-func splitJSONPairs(s string) []string {
-	var pairs []string
-	var current strings.Builder
-	inQuote := false
-	for i, r := range s {
-		if r == '"' && (i == 0 || s[i-1] != '\\') {
-			inQuote = !inQuote
-		}
-		if r == ',' && !inQuote {
-			pairs = append(pairs, current.String())
-			current.Reset()
-			continue
-		}
-		current.WriteRune(r)
-	}
-	if current.Len() > 0 {
-		pairs = append(pairs, current.String())
-	}
-	return pairs
-}
+// ParseKeywordFilters reads course -> keywords.
+func ParseKeywordFilters(jsonStr string) map[string][]string { return jsonfield.StringsMap(jsonStr) }
 
-func ParseKeywordFilters(jsonStr string) map[string][]string {
-	filters := make(map[string][]string)
-	if strings.TrimSpace(jsonStr) == "" || jsonStr == "{}" {
-		return filters
-	}
-	trimmed := strings.TrimSpace(jsonStr)
-	trimmed = strings.TrimPrefix(trimmed, "{")
-	trimmed = strings.TrimSuffix(trimmed, "}")
-	if trimmed == "" {
-		return filters
-	}
-	pairs := splitJSONPairs(trimmed)
-	for _, pair := range pairs {
-		parts := strings.SplitN(pair, ":", 2)
-		if len(parts) == 2 {
-			key := strings.Trim(strings.TrimSpace(parts[0]), `"`)
-			valuePart := strings.TrimSpace(parts[1])
-			if key != "" && strings.HasPrefix(valuePart, "[") && strings.HasSuffix(valuePart, "]") {
-				keywords := ParseArray(valuePart)
-				if len(keywords) > 0 {
-					filters[key] = keywords
-				}
-			}
-		}
-	}
-	return filters
-}
+// ParseCourseClassFilters reads course -> class code.
+func ParseCourseClassFilters(jsonStr string) map[string]string { return jsonfield.StringMap(jsonStr) }
 
-func ParseCourseClassFilters(jsonStr string) map[string]string {
-	filters := make(map[string]string)
-	if strings.TrimSpace(jsonStr) == "" || jsonStr == "{}" {
-		return filters
-	}
-	trimmed := strings.TrimSpace(jsonStr)
-	trimmed = strings.TrimPrefix(trimmed, "{")
-	trimmed = strings.TrimSuffix(trimmed, "}")
-	if trimmed == "" {
-		return filters
-	}
-	pairs := splitJSONPairs(trimmed)
-	for _, pair := range pairs {
-		parts := strings.SplitN(pair, ":", 2)
-		if len(parts) == 2 {
-			key := strings.Trim(strings.TrimSpace(parts[0]), `"`)
-			valuePart := strings.TrimSpace(parts[1])
-			// Value should be a quoted string like "RA"
-			value := strings.Trim(strings.TrimSpace(valuePart), `"`)
-			if key != "" && value != "" {
-				filters[key] = value
-			}
-		}
-	}
-	return filters
-}
-
+// ToCourseClassFiltersJSON encodes course -> class code.
 func ToCourseClassFiltersJSON(filters map[string]string) string {
 	if len(filters) == 0 {
 		return "{}"
 	}
-	var sb strings.Builder
-	sb.WriteString("{")
-	first := true
-	for k, v := range filters {
-		if !first {
-			sb.WriteString(",")
-		}
-		first = false
-		sb.WriteString(strconv.Quote(k))
-		sb.WriteString(":")
-		sb.WriteString(strconv.Quote(v))
-	}
-	sb.WriteString("}")
-	return sb.String()
+	return jsonfield.Marshal(filters)
 }
 
-func isValidClassCode(code string) bool {
-	// Kelas biasanya 1-6 char alnum, contoh RA, RC, A1, IF-A
-	// Kita terima 1-8 lalu upper + trim, hindari false positive kata panjang
-	code = strings.TrimSpace(code)
-	if len(code) < 1 || len(code) > 8 {
-		return false
+// notClassCodes are words lecturers put in brackets that are not a class.
+// Reading them as one hides the task from everybody who set a class filter.
+var notClassCodes = map[string]bool{
+	"REVISI": true, "REVISED": true, "FINAL": true, "DRAFT": true, "BARU": true, "NEW": true,
+	"PDF": true, "DOCX": true, "PPT": true, "ZIP": true,
+	"ONLINE": true, "OFFLINE": true, "DARING": true, "LURING": true,
+	"KELOMPOK": true, "INDIVIDU": true, "GROUP": true, "TIM": true, "TEAM": true,
+	"TUGAS": true, "KUIS": true, "QUIZ": true, "SUSULAN": true, "REMEDIAL": true,
+	"WAJIB": true, "OPSIONAL": true, "BONUS": true,
+}
+
+// normalizeClassCode returns the upper-cased code, or "" when the bracketed text
+// is not a class code: 1-8 characters of [A-Za-z0-9_-], not a plain number
+// longer than two digits (years, task numbers) and not a known ordinary word.
+func normalizeClassCode(raw string) string {
+	code := strings.ToUpper(strings.TrimSpace(raw))
+	if len(code) == 0 || len(code) > 8 || notClassCodes[code] {
+		return ""
 	}
-	// Harus alnum + dash, minimal 1 huruf/angka
+	alnum, allDigits := false, true
 	for _, r := range code {
-		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
-			return false
+		switch {
+		case r >= '0' && r <= '9':
+			alnum = true
+		case r >= 'A' && r <= 'Z':
+			alnum, allDigits = true, false
+		case r == '-' || r == '_':
+			allDigits = false
+		default:
+			return ""
 		}
 	}
-	return true
+	if !alnum || (allDigits && len(code) > 2) {
+		return ""
+	}
+	return code
 }
 
+// Extract finds the class code in a task title.
+//
+// A [CODE] prefix wins. Otherwise the rightmost [CODE] or (CODE) is used, so
+// "Worksheet (RA) (RC) closes" is RC and "Tugas (RA) - Metodologi" is RA.
 func Extract(title string) *string {
 	trimmed := strings.TrimSpace(title)
-	if trimmed == "" {
-		return nil
-	}
 
-	// 1. Prefix [CODE] di awal — legacy, prioritas tertinggi
 	if strings.HasPrefix(trimmed, "[") {
-		closeIdx := strings.Index(trimmed, "]")
-		if closeIdx > 1 {
-			candidate := strings.TrimSpace(trimmed[1:closeIdx])
-			if isValidClassCode(candidate) {
-				norm := strings.ToUpper(strings.TrimSpace(candidate))
-				return &norm
+		if end := strings.Index(trimmed, "]"); end > 0 {
+			if code := normalizeClassCode(trimmed[1:end]); code != "" {
+				return &code
 			}
 		}
 	}
 
-	// 2. Scan dimana saja di judul untuk [CODE] dan (CODE), ambil match terakhir (paling kanan)
-	//    Agar "Worksheet (RA) (RC) closes" -> RC, dan "Tugas (RA) - Metodologi" -> RA
-	var lastMatch string
-	var lastIdx int = -1
-
-	for _, m := range bracketCodeRe.FindAllStringSubmatchIndex(trimmed, -1) {
-		// m[2],m[3] = capture group
-		if len(m) >= 4 && m[2] != -1 {
-			candidate := strings.TrimSpace(trimmed[m[2]:m[3]])
-			if isValidClassCode(candidate) {
-				if m[0] > lastIdx {
-					lastIdx = m[0]
-					lastMatch = candidate
-				}
-			}
+	matches := bracketedRe.FindAllStringSubmatch(trimmed, -1)
+	for i := len(matches) - 1; i >= 0; i-- {
+		if code := normalizeClassCode(matches[i][1] + matches[i][2]); code != "" {
+			return &code
 		}
 	}
-	for _, m := range parenCodeRe.FindAllStringSubmatchIndex(trimmed, -1) {
-		if len(m) >= 4 && m[2] != -1 {
-			candidate := strings.TrimSpace(trimmed[m[2]:m[3]])
-			if isValidClassCode(candidate) {
-				// Hindari false positive tahun/bilangan: (2024) 4 digit angka saja -> skip jika >2 char all digits
-				allDigits := true
-				for _, r := range candidate {
-					if r < '0' || r > '9' {
-						allDigits = false
-						break
-					}
-				}
-				if allDigits && len(candidate) > 2 {
-					continue
-				}
-				if m[0] > lastIdx {
-					lastIdx = m[0]
-					lastMatch = candidate
-				}
-			}
-		}
-	}
-
-	if lastMatch != "" {
-		norm := strings.ToUpper(strings.TrimSpace(lastMatch))
-		return &norm
-	}
-
 	return nil
 }
 

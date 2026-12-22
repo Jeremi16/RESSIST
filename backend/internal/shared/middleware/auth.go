@@ -23,7 +23,6 @@ type ApiKeyValidator interface {
 }
 
 const claimsContextKey = "access_claims"
-const apiKeyContextKey = "api_key_id"
 
 func AccessToken(parser TokenParser) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -52,15 +51,6 @@ func GetAccessClaims(c *gin.Context) (*AccessClaims, bool) {
 	return claims, ok
 }
 
-func GetApiKeyID(c *gin.Context) (string, bool) {
-	v, ok := c.Get(apiKeyContextKey)
-	if !ok {
-		return "", false
-	}
-	s, ok := v.(string)
-	return s, ok
-}
-
 // APIKeyOrJWT tries X-API-Key / Authorization: ApiKey first, then falls back to Bearer JWT.
 // This allows external programmatic access without opening the website.
 func APIKeyOrJWT(parser TokenParser, validator ApiKeyValidator) gin.HandlerFunc {
@@ -80,10 +70,7 @@ func APIKeyOrJWT(parser TokenParser, validator ApiKeyValidator) gin.HandlerFunc 
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid api key"})
 				return
 			}
-			// validator already set claims via returned value; set here
 			c.Set(claimsContextKey, claims)
-			// api key id is embedded in claims Subject prefix? validator may set via context
-			// We extract from claims if needed, but allow validator to set api_key_id via context
 			c.Next()
 			return
 		}

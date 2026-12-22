@@ -2,6 +2,7 @@ package id.ac.itera.ressist.data.repository
 
 import id.ac.itera.ressist.api.AuthApi
 import id.ac.itera.ressist.api.AuthedHttpClient
+import id.ac.itera.ressist.api.RessistApiException
 import id.ac.itera.ressist.api.dto.AuthUserDto
 import id.ac.itera.ressist.api.dto.SyncResponseDto
 import id.ac.itera.ressist.data.OfflineCache
@@ -21,7 +22,10 @@ class AuthRepository(
     /** Full native login: exchange code → persist tokens → return account. */
     suspend fun loginNative(serverAuthCode: String): AuthAccount {
         val tokens = authApi.googleNative(serverAuthCode)
-        storage.save(tokens.accessToken, tokens.refreshToken.orEmpty(), tokens.expiresAt)
+        // Tanpa refresh token sesi tampak login lalu mati saat access kedaluwarsa.
+        val refresh = tokens.refreshToken?.takeIf { it.isNotBlank() }
+            ?: throw RessistApiException(200, "invalid_response", "Server tidak mengirim refresh token")
+        storage.save(tokens.accessToken, refresh, tokens.expiresAt)
         return tokens.user.toDomain().copy(isNewUser = tokens.isNewUser)
     }
 

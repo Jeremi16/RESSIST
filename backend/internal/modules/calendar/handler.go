@@ -1,7 +1,6 @@
 package calendar
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,10 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jeremi16/ressist-api/internal/config"
 	"github.com/jeremi16/ressist-api/internal/models"
-	"github.com/jeremi16/ressist-api/internal/modules/calendar/google"
 	"github.com/jeremi16/ressist-api/internal/modules/calendar/ics"
-	"github.com/jeremi16/ressist-api/internal/modules/calendar/moodle"
-	"github.com/jeremi16/ressist-api/internal/modules/calendar/sync"
 	"github.com/jeremi16/ressist-api/internal/pkg/classcode"
 	"github.com/jeremi16/ressist-api/internal/pkg/coursealias"
 	"github.com/jeremi16/ressist-api/internal/pkg/sortutil"
@@ -30,36 +26,18 @@ const (
 
 // Handler handles calendar HTTP requests. Renamed from CalendarHandler.
 type Handler struct {
-	db           *gorm.DB
-	cfg          *config.Config
-	syncSvc      *sync.SyncService
-	googleClient *google.Client
-	moodleClient *moodle.Client
-	svc          *Service
+	db  *gorm.DB
+	svc *Service
 }
 
 // NewHandler creates a new Handler.
 func NewHandler(db *gorm.DB, cfg *config.Config) *Handler {
-	return &Handler{
-		db:           db,
-		cfg:          cfg,
-		syncSvc:      sync.NewSyncService(db),
-		googleClient: google.New(db, cfg),
-		moodleClient: moodle.New(),
-		svc:          NewService(db, cfg),
-	}
+	return NewHandlerWithService(db, NewService(db, cfg))
 }
 
-// NewHandlerWithService creates a Handler with injected Service (for testing).
-func NewHandlerWithService(db *gorm.DB, cfg *config.Config, svc *Service) *Handler {
-	return &Handler{
-		db:           db,
-		cfg:          cfg,
-		syncSvc:      svc.SyncService(),
-		googleClient: svc.GoogleClient(),
-		moodleClient: svc.MoodleClient(),
-		svc:          svc,
-	}
+// NewHandlerWithService creates a Handler that shares an existing Service.
+func NewHandlerWithService(db *gorm.DB, svc *Service) *Handler {
+	return &Handler{db: db, svc: svc}
 }
 
 // GetRaw returns raw Moodle ICS for debugging parser (Opsi A).
@@ -78,7 +56,7 @@ func (h *Handler) GetRaw(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "moodle calendar URL not configured"})
 		return
 	}
-	raw, err := h.moodleClient.FetchMoodleCalendar(c.Request.Context(), *user.MoodleCalendarURL)
+	raw, err := h.svc.MoodleClient().FetchMoodleCalendar(c.Request.Context(), *user.MoodleCalendarURL)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch moodle calendar", "details": err.Error()})
 		return
@@ -103,7 +81,7 @@ func (h *Handler) GetPreview(c *gin.Context) {
 		return
 	}
 
-	providers := h.getEnabledProviders(user)
+	providers := h.svc.GetEnabledProviders(user)
 	forceRefresh := c.Query("force") == "true"
 	sortBy := sortutil.Parse(c.Query("sort"))
 
@@ -176,33 +154,13 @@ func (h *Handler) syncAndBuildResponse(c *gin.Context, user *models.User, provid
 		return h.buildResponse(c, user, providers, nil, true, sortBy)
 	}
 
-	sourceInfo, newAssignments, successfulSources, failedSources := h.syncProviders(c.Request.Context(), user, providers)
+	sourceInfo, newAssignments, successfulSources, failedSources := h.svc.SyncProviders(c.Request.Context(), user, providers)
 	fromCache := successfulSources == 0
 
 	// Per-provider timestamps are now updated inside Service.SyncProviders.
 	// Keep in-memory user timestamps in sync for response.
 	if successfulSources > 0 {
 		now := time.Now().UTC()
-		// Refresh user timestamps from DB or set locally
-		if h.svc == nil {
-			// Fallback path: update per-provider here
-			updates := make(map[string]interface{})
-			// Determine which providers succeeded from sourceInfo
-			for _, si := range sourceInfo {
-				if si.Success {
-					if si.Provider == "moodle" {
-						updates["moodle_last_synced_at"] = now
-					}
-					if si.Provider == "google_classroom" {
-						updates["google_classroom_last_synced_at"] = now
-					}
-				}
-			}
-			if len(updates) > 0 {
-				updates["lms_last_synced_at"] = now
-				h.db.WithContext(c.Request.Context()).Model(&models.User{}).Where("id = ?", user.ID).Updates(updates)
-			}
-		}
 		user.LMSLastSyncedAt = &now
 	}
 
@@ -216,184 +174,6 @@ func (h *Handler) syncAndBuildResponse(c *gin.Context, user *models.User, provid
 	response["newAssignments"] = newAssignments
 	response["newAssignmentsCount"] = len(newAssignments)
 	return response, nil
-}
-
-// syncProviders syncs data from all providers. Delegates to Service if available.
-func (h *Handler) syncProviders(ctx context.Context, user *models.User, providers []string) ([]calendarSourceInfo, []newAssignmentInfo, int, int) {
-	if h.svc != nil {
-		return h.svc.SyncProviders(ctx, user, providers)
-	}
-	// Fallback: manual sync using clients and syncSvc
-	sourceInfo := make([]calendarSourceInfo, 0, len(providers))
-	newAssignments := make([]newAssignmentInfo, 0)
-	successfulSources := 0
-	failedSources := 0
-	allClassCodes := make(map[string]bool)
-
-	for _, provider := range providers {
-		assignments, err := h.fetchProviderAssignments(ctx, provider, user)
-		var partial *sync.PartialFetchError
-		isPartial := errors.As(err, &partial)
-		if err != nil && !isPartial {
-			sourceInfo = append(sourceInfo, calendarSourceInfo{Provider: provider, Count: 0, Success: false, Error: err.Error()})
-			failedSources++
-			continue
-		}
-		if isPartial && partial != nil {
-			assignments = partial.Assignments
-		}
-
-		for _, assignment := range assignments {
-			if assignment.ClassCode != nil && *assignment.ClassCode != "" {
-				allClassCodes[*assignment.ClassCode] = true
-			}
-		}
-
-		var newForProvider []sync.NewAssignmentInfo
-		if isPartial {
-			newForProvider, err = h.syncSvc.PersistAssignmentsWithoutStale(ctx, user.ID, provider, assignments, user.CourseAliases)
-		} else {
-			newForProvider, err = h.syncSvc.PersistAssignments(ctx, user.ID, provider, assignments, user.CourseAliases)
-		}
-		if err != nil {
-			sourceInfo = append(sourceInfo, calendarSourceInfo{Provider: provider, Count: 0, Success: false, Error: err.Error()})
-			failedSources++
-			continue
-		}
-
-		for _, n := range newForProvider {
-			newAssignments = append(newAssignments, newAssignmentInfo{
-				Title:    n.Title,
-				Course:   n.Course,
-				Deadline: n.Deadline,
-				Source:   n.Source,
-			})
-		}
-		info := calendarSourceInfo{Provider: provider, Count: len(assignments), Success: true}
-		if isPartial && partial != nil {
-			info.Partial = true
-			info.FailedCourses = append([]string(nil), partial.FailedCourses...)
-			if partial.Err != nil {
-				info.Error = partial.Err.Error()
-			}
-			if partial.Stats != nil {
-				info.TotalCourseWork = partial.Stats.TotalCourseWork
-				info.SkippedNoDeadline = partial.Stats.SkippedNoDeadline
-				info.SkippedPast = partial.Stats.SkippedPast
-				info.SkippedFarFuture = partial.Stats.SkippedFarFuture
-			}
-		}
-		sourceInfo = append(sourceInfo, info)
-		successfulSources++
-	}
-
-	if successfulSources > 0 && len(allClassCodes) > 0 {
-		h.updateUserAvailableClassCodes(ctx, user.ID, allClassCodes)
-	}
-
-	return sourceInfo, newAssignments, successfulSources, failedSources
-}
-
-// fetchProviderAssignments fetches assignments from the specified provider using modular clients.
-// On Classroom partial success it returns the subset plus *sync.PartialFetchError.
-func (h *Handler) fetchProviderAssignments(ctx context.Context, provider string, user *models.User) ([]sync.AssignmentRecord, error) {
-	switch provider {
-	case "moodle":
-		records, err := h.moodleClient.FetchMoodleAssignments(ctx, user)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]sync.AssignmentRecord, len(records))
-		for i, r := range records {
-			out[i] = sync.AssignmentRecord{
-				Title:       r.Title,
-				Course:      r.Course,
-				ClassCode:   r.ClassCode,
-				Description: r.Description,
-				URL:         r.URL,
-				Deadline:    r.Deadline,
-				ExternalID:  r.ExternalID,
-				Source:      r.Source,
-			}
-		}
-		return out, nil
-	case "google_classroom":
-		records, stats, err := h.googleClient.FetchGoogleClassroomAssignmentsWithStats(ctx, user)
-		if err != nil {
-			var gPartial *google.PartialFetchError
-			if errors.As(err, &gPartial) {
-				out := convertGoogleRecordsForHandler(gPartial.Assignments)
-				return out, &sync.PartialFetchError{
-					Assignments:   out,
-					FailedCourses: append([]string(nil), gPartial.FailedCourses...),
-					Stats: &sync.FetchStats{
-						TotalCourses:      gPartial.Stats.TotalCourses,
-						SucceededCourses:  gPartial.Stats.SucceededCourses,
-						FailedCourses:     gPartial.Stats.FailedCourses,
-						FailedCourseIDs:   append([]string(nil), gPartial.Stats.FailedCourseIDs...),
-						TotalCourseWork:   gPartial.Stats.TotalCourseWork,
-						Kept:              gPartial.Stats.Kept,
-						SkippedNoDeadline: gPartial.Stats.SkippedNoDeadline,
-						SkippedPast:       gPartial.Stats.SkippedPast,
-						SkippedFarFuture:  gPartial.Stats.SkippedFarFuture,
-					},
-					Err: gPartial.Err,
-				}
-			}
-			return nil, err
-		}
-		_ = stats
-		out := make([]sync.AssignmentRecord, len(records))
-		for i, r := range records {
-			out[i] = sync.AssignmentRecord{
-				Title:       r.Title,
-				Course:      r.Course,
-				ClassCode:   r.ClassCode,
-				Description: r.Description,
-				URL:         r.URL,
-				Deadline:    r.Deadline,
-				ExternalID:  r.ExternalID,
-				Source:      r.Source,
-				IsCompleted: r.IsCompleted,
-			}
-		}
-		return out, nil
-	default:
-		return nil, errors.New("unsupported provider: " + provider)
-	}
-}
-
-// updateUserAvailableClassCodes updates the user's available class codes.
-func (h *Handler) updateUserAvailableClassCodes(ctx context.Context, userID string, newClassCodes map[string]bool) {
-	var user models.User
-	if err := h.db.WithContext(ctx).Where("id = ?", userID).First(&user).Error; err != nil {
-		return
-	}
-
-	existingCodes := make(map[string]bool)
-	if user.AvailableClassCodes != "" && user.AvailableClassCodes != "[]" {
-		codes := classcode.ParseArray(user.AvailableClassCodes)
-		for _, code := range codes {
-			existingCodes[code] = true
-		}
-	}
-
-	merged := false
-	for code := range newClassCodes {
-		if !existingCodes[code] {
-			existingCodes[code] = true
-			merged = true
-		}
-	}
-
-	if merged {
-		codes := make([]string, 0, len(existingCodes))
-		for code := range existingCodes {
-			codes = append(codes, code)
-		}
-		jsonCodes := classcode.ToJSON(codes)
-		h.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Update("available_class_codes", jsonCodes)
-	}
 }
 
 // buildResponse builds the calendar response.
@@ -545,21 +325,6 @@ func (h *Handler) loadCachedEvents(c *gin.Context, userID string, providers []st
 	return events, nil
 }
 
-// getEnabledProviders returns enabled LMS providers for a user.
-func (h *Handler) getEnabledProviders(user *models.User) []string {
-	if h.svc != nil {
-		return h.svc.GetEnabledProviders(user)
-	}
-	providers := make([]string, 0, 2)
-	if user.MoodleEnabled && user.MoodleCalendarURL != nil && text.Dereference(user.MoodleCalendarURL, "") != "" {
-		providers = append(providers, "moodle")
-	}
-	if user.GoogleClassroomEnabled && user.GoogleAccessToken != nil && text.Dereference(user.GoogleAccessToken, "") != "" {
-		providers = append(providers, "google_classroom")
-	}
-	return providers
-}
-
 // getTestProviders returns providers for testing based on request.
 func (h *Handler) getTestProviders(user *models.User, req calendarTestRequest) []string {
 	var providers []string
@@ -651,32 +416,4 @@ func hoursToString(hours int) string {
 
 func minutesToString(minutes int) string {
 	return strconv.Itoa(minutes) + " menit"
-}
-
-// GetEnabledProviders exposes provider logic for Service interface compliance.
-func (h *Handler) GetEnabledProviders(user *models.User) []string {
-	return h.getEnabledProviders(user)
-}
-
-// FetchProviderAssignments exposes fetch logic for Service interface compliance.
-func (h *Handler) FetchProviderAssignments(ctx context.Context, provider string, user *models.User) ([]sync.AssignmentRecord, error) {
-	return h.fetchProviderAssignments(ctx, provider, user)
-}
-
-func convertGoogleRecordsForHandler(in []google.AssignmentRecord) []sync.AssignmentRecord {
-	out := make([]sync.AssignmentRecord, len(in))
-	for i, r := range in {
-		out[i] = sync.AssignmentRecord{
-			Title:       r.Title,
-			Course:      r.Course,
-			ClassCode:   r.ClassCode,
-			Description: r.Description,
-			URL:         r.URL,
-			Deadline:    r.Deadline,
-			ExternalID:  r.ExternalID,
-			Source:      r.Source,
-			IsCompleted: r.IsCompleted,
-		}
-	}
-	return out
 }

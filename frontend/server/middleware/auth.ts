@@ -36,6 +36,15 @@ export const PUBLIC_PATHS = [
   "/faq/android",
   "/faq/sync",
   "/faq/notifications",
+  "/app",
+  // Alias ID -> EN (idAliases di src/App.tsx)
+  "/tentang",
+  "/kontak",
+  "/dokumentasi",
+  "/fitur",
+  "/bantuan",
+  "/privasi",
+  "/ketentuan",
 ];
 
 const AUTH_PATHS = ["/login", "/register"];

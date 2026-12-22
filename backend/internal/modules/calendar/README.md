@@ -2,7 +2,7 @@
 
 > Lokasi: `internal/modules/calendar/` | DI: `internal/app/container.go:33` | Router: `shared/router/router.go:109`
 
-Tanggung jawab: unifikasi **Moodle (iCal)** + **Google Classroom** → `AssignmentRecord` → `sync.PersistAssignments` (upsert via `synckey`, course alias, FK Course, mark stale completed) + serve preview dengan filtering/sorting. Juga sebagai `CalendarProvider` untuk `auth.SyncAfterLogin`.
+Tanggung jawab: unifikasi **Moodle (iCal)** + **Google Classroom** → `AssignmentRecord` → `sync.PersistAssignments` (upsert via `synckey`, course alias, FK Course, tandai tugas yang hilang dari sumber) + serve preview dengan filtering/sorting. Juga sebagai `CalendarProvider` untuk `auth.SyncAfterLogin`.
 
 ## Struktur File
 
@@ -11,9 +11,8 @@ Tanggung jawab: unifikasi **Moodle (iCal)** + **Google Classroom** → `Assignme
 | `module.go` | `type Module{Service,*Handler,SyncService,GoogleClient,MoodleClient}` + `New(db,cfg)` |
 | `service.go` | `Service{db,cfg,syncSvc,googleClient,moodleClient}` — `SyncProviders`, `GetEnabledProviders`, `FetchProviderAssignments` |
 | `handler.go` (514 baris) | `GetPreview`, `TestPreview`, helpers `loadCachedEvents`, `Filter`, `convertEventsToPreviews`, `formatTimeRemaining`, `buildSourceInfo` |
-| `routes.go` | Mount `GET /preview`, `POST /test` di `v1/calendar` (APIKeyOrJWT) |
 | `types.go` | `calendarEventPreview`, `calendarSourceInfo`, `calendarTestRequest` |
-| `sync/service.go` | `SyncService{db}` — `PersistAssignments` transaksi upsert + `markStaleAsCompleted`, `PersistAssignmentsWithoutStale` untuk partial fetch |
+| `sync/service.go` | `SyncService{db}` — `PersistAssignments` transaksi upsert; tugas yang hilang dari sumber jadi `completed` (deadline belum lewat) atau `missed`, `PersistAssignmentsWithoutStale` untuk partial fetch |
 | `moodle/client.go` | `Client{}` stateless — `FetchMoodleCalendar GET 12s`, `ParseMoodleEvents` filter 60d + classcode |
 | `google/client.go` | `Client{db,cfg}` — `FetchGoogleClassroomAssignmentsWithStats` (paginate 100, WaitGroup 5 partial-success, `FetchStudentSubmissions` TURNED_IN/RETURNED → completed, skip counters) |
 | `ics/parser.go` | `ParseMoodleICS` — normalize `\r\n`, folding, `UID/SUMMARY/CATEGORIES/DESCRIPTION/URL/DTSTART/DTEND`, `parseICalDate`, `cleanMoodleTitle` |

@@ -95,7 +95,7 @@ func ApiKeyRateLimit(perMinute int, burst int) gin.HandlerFunc {
 	limiter := newIPRateLimiter(rate.Every(time.Minute/time.Duration(perMinute)), burst, 15*time.Minute)
 
 	return func(c *gin.Context) {
-		// Prefer per-key bucket if API key present, else IP
+		// Prefer per-key bucket if API key present, else the authenticated user
 		key := c.GetHeader("X-API-Key")
 		if key == "" {
 			auth := c.GetHeader("Authorization")
@@ -105,7 +105,12 @@ func ApiKeyRateLimit(perMinute int, burst int) gin.HandlerFunc {
 				key = strings.TrimSpace(strings.TrimPrefix(auth, "apikey "))
 			}
 		}
-		bucket := c.ClientIP()
+		// Web and bot traffic reaches the API from one address each (the BFF
+		// and ressist-bot), so an IP bucket was shared by every user.
+		bucket := "ip:" + c.ClientIP()
+		if userID, ok := AuthenticatedUserID(c); ok {
+			bucket = "u:" + userID
+		}
 		if key != "" {
 			// use prefix to group (avoid storing raw in map key hash)
 			if len(key) > 12 {
@@ -190,5 +195,18 @@ func PrincipalRateLimit(perMinute int, burst int) gin.HandlerFunc {
 			return
 		}
 		rejectTooManyRequests(c, 0)
+	}
+}
+
+// ExceptBot skips limiter for calls that carry the valid bot token. ressist-bot
+// serves every Telegram user from one address, so a per-IP budget meant for
+// strangers would throttle the morning briefing.
+func ExceptBot(botToken string, limiter gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if botTokenMatches(strings.TrimSpace(c.GetHeader("X-Bot-Token")), strings.TrimSpace(botToken)) {
+			c.Next()
+			return
+		}
+		limiter(c)
 	}
 }

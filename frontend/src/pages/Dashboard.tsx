@@ -14,6 +14,7 @@ import { format } from "date-fns";
 import { id as localeId } from "date-fns/locale";
 import { OverdueTasksPopup } from "@/components/dashboard/OverdueTasksPopup";
 import type { EventPreview as EventPreviewType } from "@/src/lib/api-types";
+import { isCompletedTask, isMendatangTask, isMissedTask, isOverdueTask, isTerlewatTask } from "@/src/lib/tasks";
 import {
   LogOut,
   LayoutDashboard,
@@ -79,31 +80,6 @@ type TabType =
   | "api"
   | "lainnya";
 const APP_VERSION = "v0.8.7";
-
-function isCompletedTask(t: any): boolean {
-  return t?.status === "completed" || !!t?.completed;
-}
-function isMissedTask(t: any): boolean {
-  return t?.status === "missed";
-}
-function isPendingTask(t: any): boolean {
-  return !isCompletedTask(t) && !isMissedTask(t);
-}
-function isOverdueTask(t: any): boolean {
-  if (isCompletedTask(t)) return false;
-  if (isMissedTask(t)) return true;
-  try {
-    return new Date(t.deadline) < new Date();
-  } catch {
-    return false;
-  }
-}
-function isTerlewatTask(t: any): boolean {
-  return isMissedTask(t) || (isPendingTask(t) && isOverdueTask(t));
-}
-function isMendatangTask(t: any): boolean {
-  return isPendingTask(t) && !isOverdueTask(t);
-}
 
 // Skeleton Components
 function Skeleton({ className }: { className?: string }) {
@@ -360,7 +336,7 @@ export default function Dashboard() {
 
   const handleSyncTasks = async () => {
     // Force-sync ke Moodle/ICS dulu agar tugas yang sudah selesai di Moodle
-    // (hilang dari ICS) ditandai completed via markStaleAsCompleted, baru reload daftar tugas.
+    // (hilang dari ICS) ditandai completed oleh backend, baru reload daftar tugas.
     setIsLoadingAssignments(true);
     try {
       await fetchCalendarPreview(true, sortOrder);

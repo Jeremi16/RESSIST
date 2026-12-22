@@ -119,6 +119,8 @@ func (h *Handler) DisconnectGoogleClassroom(c *gin.Context) {
 			"google_token_expiry":      nil,
 			"google_classroom_enabled": false,
 			"lms_last_synced_at":       nil,
+
+			"google_classroom_last_synced_at": nil,
 		}).Error; err != nil {
 			return err
 		}
@@ -152,13 +154,20 @@ func (h *Handler) AddCourseAlias(c *gin.Context) {
 		return
 	}
 
+	// binding:"required" accepts a string of spaces.
+	original, alias := strings.TrimSpace(req.OriginalName), strings.TrimSpace(req.Alias)
+	if original == "" || alias == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "original_name and alias are required"})
+		return
+	}
+
 	user, err := h.getCurrentUser(c)
 	if err != nil {
 		return
 	}
 
 	aliases := coursealias.Parse(user.CourseAliases)
-	aliases[strings.TrimSpace(req.OriginalName)] = strings.TrimSpace(req.Alias)
+	aliases[original] = alias
 
 	if err := h.updateCourseAliases(c, user.ID, aliases); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update alias"})
@@ -356,6 +365,14 @@ func (h *Handler) buildUpdateData(req *userUpdateRequest) map[string]interface{}
 	if req.MoodleEnabled != nil || req.MoodleCalendarURL != nil || req.GoogleClassroomEnabled != nil {
 		updateData["lms_last_synced_at"] = nil
 	}
+	// The daily sync looks at the per-provider timestamps. Without this a new
+	// calendar URL waited until the old one's sync had aged out.
+	if req.MoodleEnabled != nil || req.MoodleCalendarURL != nil {
+		updateData["moodle_last_synced_at"] = nil
+	}
+	if req.GoogleClassroomEnabled != nil {
+		updateData["google_classroom_last_synced_at"] = nil
+	}
 
 	return updateData
 }
@@ -375,30 +392,30 @@ func (h *Handler) buildUserResponse(user *models.User) userResponse {
 	}
 
 	return userResponse{
-		ID:                           user.ID,
-		Email:                        user.Email,
-		Name:                         text.DefaultString(user.Name, ""),
-		AvatarURL:                    text.DefaultString(user.AvatarURL, ""),
-		WhatsAppNumber:               user.WhatsAppNumber,
-		WhatsAppEnabled:              user.WhatsAppEnabled,
-		TelegramChatID:               user.TelegramChatID,
-		TelegramEnabled:              user.TelegramEnabled,
-		MoodleEnabled:                user.MoodleEnabled,
-		MoodleCalendarURL:            user.MoodleCalendarURL,
-		GoogleClassroomEnabled:       user.GoogleClassroomEnabled,
-		GoogleConnected:              user.GoogleAccessToken != nil && text.Dereference(user.GoogleAccessToken, "") != "",
-		TelegramBotUsername:          telegramBotUsername,
-		ReminderHours:                text.DefaultString(user.ReminderHours, "[24]"),
-		MorningBriefing:              user.MorningBriefing,
-		MutedCourses:                 text.DefaultString(user.MutedCourses, "[]"),
-		CourseAliases:                coursealias.Parse(user.CourseAliases),
-		CourseClassFilters:           classcode.ParseCourseClassFilters(user.CourseClassFilters),
-		ClassCode:                    user.ClassCode,
-		AvailableClassCodes:          classcode.ParseArray(user.AvailableClassCodes),
-		LMSLastSyncedAt:              user.LMSLastSyncedAt,
-		MoodleLastSyncedAt:           user.MoodleLastSyncedAt,
-		GoogleClassroomLastSyncedAt:  user.GoogleLastSyncedAt,
-		CreatedAt:                    user.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+		ID:                          user.ID,
+		Email:                       user.Email,
+		Name:                        text.DefaultString(user.Name, ""),
+		AvatarURL:                   text.DefaultString(user.AvatarURL, ""),
+		WhatsAppNumber:              user.WhatsAppNumber,
+		WhatsAppEnabled:             user.WhatsAppEnabled,
+		TelegramChatID:              user.TelegramChatID,
+		TelegramEnabled:             user.TelegramEnabled,
+		MoodleEnabled:               user.MoodleEnabled,
+		MoodleCalendarURL:           user.MoodleCalendarURL,
+		GoogleClassroomEnabled:      user.GoogleClassroomEnabled,
+		GoogleConnected:             user.GoogleAccessToken != nil && text.Dereference(user.GoogleAccessToken, "") != "",
+		TelegramBotUsername:         telegramBotUsername,
+		ReminderHours:               text.DefaultString(user.ReminderHours, "[24,12,6,1]"),
+		MorningBriefing:             user.MorningBriefing,
+		MutedCourses:                text.DefaultString(user.MutedCourses, "[]"),
+		CourseAliases:               coursealias.Parse(user.CourseAliases),
+		CourseClassFilters:          classcode.ParseCourseClassFilters(user.CourseClassFilters),
+		ClassCode:                   user.ClassCode,
+		AvailableClassCodes:         classcode.ParseArray(user.AvailableClassCodes),
+		LMSLastSyncedAt:             user.LMSLastSyncedAt,
+		MoodleLastSyncedAt:          user.MoodleLastSyncedAt,
+		GoogleClassroomLastSyncedAt: user.GoogleLastSyncedAt,
+		CreatedAt:                   user.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
 	}
 }
 
@@ -456,30 +473,30 @@ type userUpdateRequest struct {
 }
 
 type userResponse struct {
-	ID                           string            `json:"id"`
-	Email                        string            `json:"email"`
-	Name                         string            `json:"name"`
-	AvatarURL                    string            `json:"avatar_url"`
-	WhatsAppNumber               *string           `json:"whatsapp_number"`
-	WhatsAppEnabled              bool              `json:"whatsapp_enabled"`
-	TelegramChatID               *string           `json:"telegram_chat_id"`
-	TelegramEnabled              bool              `json:"telegram_enabled"`
-	MoodleEnabled                bool              `json:"moodle_enabled"`
-	MoodleCalendarURL            *string           `json:"moodle_calendar_url"`
-	GoogleClassroomEnabled       bool              `json:"google_classroom_enabled"`
-	GoogleConnected              bool              `json:"google_connected"`
-	TelegramBotUsername          string            `json:"telegram_bot_username"`
-	ReminderHours                string            `json:"reminder_hours"`
-	MorningBriefing              bool              `json:"morning_briefing"`
-	MutedCourses                 string            `json:"muted_courses"`
-	CourseAliases                map[string]string `json:"course_aliases"`
-	CourseClassFilters           map[string]string `json:"course_class_filters"`
-	ClassCode                    *string           `json:"class_code"`
-	AvailableClassCodes          []string          `json:"available_class_codes"`
-	LMSLastSyncedAt              *time.Time        `json:"lms_last_synced_at"`
-	MoodleLastSyncedAt           *time.Time        `json:"moodle_last_synced_at"`
-	GoogleClassroomLastSyncedAt  *time.Time        `json:"google_classroom_last_synced_at"`
-	CreatedAt                    string            `json:"created_at"`
+	ID                          string            `json:"id"`
+	Email                       string            `json:"email"`
+	Name                        string            `json:"name"`
+	AvatarURL                   string            `json:"avatar_url"`
+	WhatsAppNumber              *string           `json:"whatsapp_number"`
+	WhatsAppEnabled             bool              `json:"whatsapp_enabled"`
+	TelegramChatID              *string           `json:"telegram_chat_id"`
+	TelegramEnabled             bool              `json:"telegram_enabled"`
+	MoodleEnabled               bool              `json:"moodle_enabled"`
+	MoodleCalendarURL           *string           `json:"moodle_calendar_url"`
+	GoogleClassroomEnabled      bool              `json:"google_classroom_enabled"`
+	GoogleConnected             bool              `json:"google_connected"`
+	TelegramBotUsername         string            `json:"telegram_bot_username"`
+	ReminderHours               string            `json:"reminder_hours"`
+	MorningBriefing             bool              `json:"morning_briefing"`
+	MutedCourses                string            `json:"muted_courses"`
+	CourseAliases               map[string]string `json:"course_aliases"`
+	CourseClassFilters          map[string]string `json:"course_class_filters"`
+	ClassCode                   *string           `json:"class_code"`
+	AvailableClassCodes         []string          `json:"available_class_codes"`
+	LMSLastSyncedAt             *time.Time        `json:"lms_last_synced_at"`
+	MoodleLastSyncedAt          *time.Time        `json:"moodle_last_synced_at"`
+	GoogleClassroomLastSyncedAt *time.Time        `json:"google_classroom_last_synced_at"`
+	CreatedAt                   string            `json:"created_at"`
 }
 
 type courseAliasRequest struct {

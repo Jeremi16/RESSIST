@@ -99,7 +99,7 @@ type Service struct {
 	// oauthNative exchanges serverAuthCode from Android native sign-in.
 	// Same client ID/secret, but no web redirect URL.
 	oauthNative *oauth2.Config
-	client   *http.Client
+	client      *http.Client
 }
 
 func NewService(db *gorm.DB, cfg *config.Config, tokens *TokenService) (*Service, error) {
@@ -135,16 +135,16 @@ func NewService(db *gorm.DB, cfg *config.Config, tokens *TokenService) (*Service
 		},
 	}
 	return &Service{
-		db:       db,
-		cfg:      cfg,
-		tokens:   tokens,
-		oauthCfg: oauthCfg,
+		db:          db,
+		cfg:         cfg,
+		tokens:      tokens,
+		oauthCfg:    oauthCfg,
 		oauthNative: oauthNative,
-		client:   &http.Client{Timeout: 15 * time.Second},
+		client:      &http.Client{Timeout: 15 * time.Second},
 	}, nil
 }
 
-func (s *Service) BuildGoogleLoginURL(state string, hasExistingSession bool) string {
+func (s *Service) BuildGoogleLoginURL(state string) string {
 	opts := []oauth2.AuthCodeOption{
 		oauth2.AccessTypeOffline,
 		oauth2.SetAuthURLParam("include_granted_scopes", "true"),
@@ -152,14 +152,19 @@ func (s *Service) BuildGoogleLoginURL(state string, hasExistingSession bool) str
 	return s.oauthCfg.AuthCodeURL(state, opts...)
 }
 
+// withClient makes oauth2 use our client; its default one has no timeout.
+func (s *Service) withClient(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oauth2.HTTPClient, s.client)
+}
+
 func (s *Service) ExchangeGoogleCode(ctx context.Context, code string) (*oauth2.Token, error) {
-	return s.oauthCfg.Exchange(ctx, code)
+	return s.oauthCfg.Exchange(s.withClient(ctx), code)
 }
 
 // ExchangeNativeCode exchanges a serverAuthCode obtained from Android
 // native Google sign-in (no web redirect URL, no state cookie).
 func (s *Service) ExchangeNativeCode(ctx context.Context, code string) (*oauth2.Token, error) {
-	return s.oauthNative.Exchange(ctx, code)
+	return s.oauthNative.Exchange(s.withClient(ctx), code)
 }
 
 // refreshTTLForClient returns the sliding TTL for a refresh token chain.
@@ -209,6 +214,11 @@ func (s *Service) UpsertGoogleUser(ctx context.Context, info *GoogleUserInfo) (*
 	if email == "" || googleID == "" {
 		return nil, ErrInvalidGoogleUserInfo
 	}
+	// The domain gate below trusts the address, and an existing account is
+	// matched by it, so an address Google has not verified proves nothing.
+	if !info.EmailVerified {
+		return nil, ErrInvalidGoogleUserInfo
+	}
 	if s.cfg.AllowedEmailDomain != "" {
 		domain := "@" + strings.ToLower(strings.TrimSpace(s.cfg.AllowedEmailDomain))
 		if !strings.HasSuffix(strings.ToLower(email), domain) {
@@ -226,7 +236,7 @@ func (s *Service) UpsertGoogleUser(ctx context.Context, info *GoogleUserInfo) (*
 		user.AvatarURL = info.Picture
 		user.GoogleID = googleID
 		user.EmailVerified = info.EmailVerified
-		if err := s.db.WithContext(ctx).Save(&user).Error; err != nil {
+		if err := s.saveProfile(ctx, &user); err != nil {
 			if isUniqueConstraintError(err) {
 				return nil, ErrUserIdentityConflict
 			}
@@ -248,7 +258,7 @@ func (s *Service) UpsertGoogleUser(ctx context.Context, info *GoogleUserInfo) (*
 		user.AvatarURL = info.Picture
 		user.GoogleID = googleID
 		user.EmailVerified = info.EmailVerified
-		if err := s.db.WithContext(ctx).Save(&user).Error; err != nil {
+		if err := s.saveProfile(ctx, &user); err != nil {
 			if isUniqueConstraintError(err) {
 				return nil, ErrUserIdentityConflict
 			}
@@ -270,6 +280,14 @@ func (s *Service) UpsertGoogleUser(ctx context.Context, info *GoogleUserInfo) (*
 		return nil, err
 	}
 	return &user, nil
+}
+
+// saveProfile writes only the identity columns. Save would write the whole row
+// and undo settings or tokens changed since it was read.
+func (s *Service) saveProfile(ctx context.Context, user *models.User) error {
+	return s.db.WithContext(ctx).Model(user).
+		Select("email", "name", "avatar_url", "google_id", "email_verified").
+		Updates(user).Error
 }
 
 func (s *Service) UpsertGoogleTokens(ctx context.Context, userID string, token *oauth2.Token) error {
@@ -331,25 +349,6 @@ func (s *Service) CreateRefreshTokenForClient(ctx context.Context, userID string
 	return raw, nil
 }
 
-func (s *Service) ValidateRefreshToken(ctx context.Context, rawToken string) bool {
-	hashed := hashToken(rawToken)
-	now := time.Now().UTC()
-	var existing models.RefreshToken
-	err := s.db.WithContext(ctx).
-		Where("token_hash = ?", hashed).
-		First(&existing).Error
-	if err != nil {
-		return false
-	}
-	if existing.RevokedAt != nil {
-		return false
-	}
-	if existing.ExpiresAt.Before(now) {
-		return false
-	}
-	return true
-}
-
 // RotateResult carries the outcome of a refresh-token rotation.
 // NewRefresh is always non-empty on success: on a normal rotation it is the
 // fresh token; on a grace-hit (lost rotation race) it is a compensating
@@ -370,14 +369,6 @@ type RotateResult struct {
 	// RefreshExpiresAt = expiry DB token baru (sudah dipotong batas absolut),
 	// dipakai handler untuk maxAge cookie.
 	RefreshExpiresAt time.Time
-}
-
-func (s *Service) RotateRefreshToken(ctx context.Context, rawToken string, userAgent string, ipAddress string) (*models.User, string, error) {
-	res, err := s.rotate(ctx, rawToken, userAgent, ipAddress)
-	if err != nil {
-		return nil, "", err
-	}
-	return res.User, res.NewRefresh, nil
 }
 
 // RotateRefreshTokenEx is the preferred entry point: it also reports the

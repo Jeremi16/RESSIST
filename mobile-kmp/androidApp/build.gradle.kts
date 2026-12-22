@@ -117,6 +117,8 @@ dependencies {
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
+    testImplementation(kotlin("test"))
+    testImplementation(libs.junit)
 }
 
 // Logo root sebagai single source of truth: tiap build sinkronkan

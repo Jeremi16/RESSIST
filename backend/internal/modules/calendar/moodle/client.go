@@ -2,7 +2,6 @@ package moodle
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +16,6 @@ import (
 	"github.com/jeremi16/ressist-api/internal/modules/calendar/ics"
 	"github.com/jeremi16/ressist-api/internal/pkg/classcode"
 	"github.com/jeremi16/ressist-api/internal/pkg/text"
-	textpkg "github.com/jeremi16/ressist-api/internal/pkg/text"
 	"github.com/jeremi16/ressist-api/internal/pkg/urlutil"
 )
 
@@ -123,11 +121,19 @@ type AssignmentRecord struct {
 type MoodleCalendarEvent = ics.MoodleCalendarEvent
 
 // Client handles Moodle calendar interactions.
-type Client struct{}
+type Client struct {
+	http *http.Client
+}
 
 // New creates a new Moodle Client.
 func New() *Client {
-	return &Client{}
+	return NewWithHTTPClient(outboundClient)
+}
+
+// NewWithHTTPClient is New with a custom client. Production code must use New:
+// only outboundClient refuses private addresses.
+func NewWithHTTPClient(httpClient *http.Client) *Client {
+	return &Client{http: httpClient}
 }
 
 // FetchMoodleAssignments fetches assignments from Moodle calendar.
@@ -161,7 +167,7 @@ func (c *Client) FetchMoodleCalendar(ctx context.Context, calendarURL string) (s
 	}
 	req.Header.Set("User-Agent", "ressist-api/1.0")
 
-	resp, err := outboundClient.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -190,6 +196,14 @@ func (c *Client) ParseMoodleEvents(rawICS string, user *models.User) []Assignmen
 	now := time.Now()
 	cutoff := now.Add(time.Hour * 24 * upcomingWindowDays)
 
+	// Same precedence as classcode.FilterWithCourseClass: once any per-course
+	// filter exists the global class no longer applies. Dropping events here
+	// regardless would hide the very class the per-course filter asks for.
+	globalClass := user.ClassCode
+	if len(classcode.ParseCourseClassFilters(user.CourseClassFilters)) > 0 {
+		globalClass = nil
+	}
+
 	assignments := make([]AssignmentRecord, 0, len(parsedEvents))
 	for _, event := range parsedEvents {
 		deadline := GetEventDeadline(event)
@@ -198,7 +212,7 @@ func (c *Client) ParseMoodleEvents(rawICS string, user *models.User) []Assignmen
 		}
 
 		classCode := classcode.Extract(event.Title)
-		if !ShouldIncludeForUserClass(classCode, user.ClassCode) {
+		if !ShouldIncludeForUserClass(classCode, globalClass) {
 			continue
 		}
 
@@ -252,23 +266,15 @@ func ShouldIncludeForUserClass(assignmentClassCode, userClassCodesJSON *string) 
 		return true // Include general assignments (no class code)
 	}
 
-	var selectedCodes []string
-	if err := json.Unmarshal([]byte(*userClassCodesJSON), &selectedCodes); err != nil {
-		// Fallback ke ParseArray yang lebih toleran
-		selectedCodes = classcode.ParseArray(*userClassCodesJSON)
-		if len(selectedCodes) == 0 {
-			return true
-		}
-	}
-
+	selectedCodes := classcode.ParseArray(*userClassCodesJSON)
 	if len(selectedCodes) == 0 {
 		return true // No codes selected, include all
 	}
 
 	// Normalize comparison (RA == ra) agar konsisten dengan classcode.Filter
-	normAssignment := textpkg.Normalize(*assignmentClassCode)
+	normAssignment := text.Normalize(*assignmentClassCode)
 	for _, code := range selectedCodes {
-		if textpkg.Normalize(code) == normAssignment {
+		if text.Normalize(code) == normAssignment {
 			return true
 		}
 	}
@@ -298,14 +304,4 @@ func ExtractMoodleURLFromDescription(description string) string {
 	}
 
 	return ""
-}
-
-// Lowercase aliases for handler compatibility
-func getEventDeadline(event MoodleCalendarEvent) time.Time { return GetEventDeadline(event) }
-func isValidDeadline(deadline, now, cutoff time.Time) bool { return IsValidDeadline(deadline, now, cutoff) }
-func shouldIncludeForUserClass(a, b *string) bool          { return ShouldIncludeForUserClass(a, b) }
-func sortAssignmentsByDeadline(a []AssignmentRecord)        { SortAssignmentsByDeadline(a) }
-func extractMoodleURLFromDescription(d string) string       { return ExtractMoodleURLFromDescription(d) }
-func fetchMoodleCalendar(c context.Context, u string) (string, error) {
-	return New().FetchMoodleCalendar(c, u)
 }
