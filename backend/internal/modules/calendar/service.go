@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"time"
 
 	"github.com/jeremi16/ressist-api/internal/config"
@@ -19,21 +20,26 @@ import (
 
 // Service wraps sync, google, moodle clients and provides calendar domain logic.
 type Service struct {
-	db            *gorm.DB
-	cfg           *config.Config
-	syncSvc       *sync.SyncService
-	googleClient  *google.Client
-	moodleClient  *moodle.Client
+	db           *gorm.DB
+	cfg          *config.Config
+	syncSvc      *sync.SyncService
+	googleClient *google.Client
+	moodleClient *moodle.Client
 }
 
 // NewService creates a new calendar Service.
 func NewService(db *gorm.DB, cfg *config.Config) *Service {
+	return NewServiceWithClients(db, cfg, google.New(db, cfg), moodle.New())
+}
+
+// NewServiceWithClients creates a Service with the given provider clients.
+func NewServiceWithClients(db *gorm.DB, cfg *config.Config, googleClient *google.Client, moodleClient *moodle.Client) *Service {
 	return &Service{
 		db:           db,
 		cfg:          cfg,
 		syncSvc:      sync.NewSyncService(db),
-		googleClient: google.New(db, cfg),
-		moodleClient: moodle.New(),
+		googleClient: googleClient,
+		moodleClient: moodleClient,
 	}
 }
 
@@ -61,7 +67,7 @@ func (s *Service) FetchProviderAssignments(ctx context.Context, provider string,
 		}
 		return convertMoodleRecords(records), nil
 	case "google_classroom":
-		records, stats, err := s.googleClient.FetchGoogleClassroomAssignmentsWithStats(ctx, user)
+		records, _, err := s.googleClient.FetchGoogleClassroomAssignmentsWithStats(ctx, user)
 		if err != nil {
 			var gPartial *google.PartialFetchError
 			if errors.As(err, &gPartial) {
@@ -86,7 +92,6 @@ func (s *Service) FetchProviderAssignments(ctx context.Context, provider string,
 			}
 			return nil, err
 		}
-		_ = stats
 		return convertGoogleRecords(records), nil
 	default:
 		return nil, fmt.Errorf("unsupported provider: %s", provider)
@@ -100,7 +105,7 @@ func (s *Service) SyncProviders(ctx context.Context, user *models.User, provider
 	newAssignments := make([]newAssignmentInfo, 0)
 	successfulSources := 0
 	failedSources := 0
-	allClassCodes := make(map[string]bool)
+	var fetched []sync.AssignmentRecord
 
 	successPerProvider := make(map[string]bool)
 	for _, provider := range providers {
@@ -119,12 +124,7 @@ func (s *Service) SyncProviders(ctx context.Context, user *models.User, provider
 				provider, user.ID, len(assignments), partial.FailedCourses, partial.Err)
 		}
 
-		// Collect class codes from assignments
-		for _, assignment := range assignments {
-			if assignment.ClassCode != nil && *assignment.ClassCode != "" {
-				allClassCodes[*assignment.ClassCode] = true
-			}
-		}
+		fetched = append(fetched, assignments...)
 
 		var newForProvider []sync.NewAssignmentInfo
 		if isPartial {
@@ -163,18 +163,14 @@ func (s *Service) SyncProviders(ctx context.Context, user *models.User, provider
 				info.SkippedPast = partial.Stats.SkippedPast
 				info.SkippedFarFuture = partial.Stats.SkippedFarFuture
 			}
-		} else if provider == "google_classroom" {
-			// Full success: still expose skip counters when available via fresh stats.
-			// (Stats already logged in google client; counters stay zero here to
-			// keep the response lean — detailed counts appear on partial.)
 		}
 		sourceInfo = append(sourceInfo, info)
 		successfulSources++
 		successPerProvider[provider] = true
 	}
 
-	if successfulSources > 0 && len(allClassCodes) > 0 {
-		s.updateUserAvailableClassCodes(ctx, user.ID, allClassCodes)
+	if successfulSources > 0 {
+		s.MergeAvailableClassCodes(ctx, user.ID, fetched)
 	}
 
 	// Update per-provider timestamps
@@ -197,8 +193,19 @@ func (s *Service) SyncProviders(ctx context.Context, user *models.User, provider
 	return sourceInfo, newAssignments, successfulSources, failedSources
 }
 
-// updateUserAvailableClassCodes updates the user's available class codes.
-func (s *Service) updateUserAvailableClassCodes(ctx context.Context, userID string, newClassCodes map[string]bool) {
+// MergeAvailableClassCodes adds the class codes found in records to the choices
+// offered to the user.
+func (s *Service) MergeAvailableClassCodes(ctx context.Context, userID string, records []sync.AssignmentRecord) {
+	newClassCodes := make(map[string]bool)
+	for _, record := range records {
+		if record.ClassCode != nil && *record.ClassCode != "" {
+			newClassCodes[*record.ClassCode] = true
+		}
+	}
+	if len(newClassCodes) == 0 {
+		return
+	}
+
 	var user models.User
 	if err := s.db.WithContext(ctx).Where("id = ?", userID).First(&user).Error; err != nil {
 		return
@@ -225,6 +232,7 @@ func (s *Service) updateUserAvailableClassCodes(ctx context.Context, userID stri
 		for code := range existingCodes {
 			codes = append(codes, code)
 		}
+		sort.Strings(codes)
 		jsonCodes := classcode.ToJSON(codes)
 		s.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Update("available_class_codes", jsonCodes)
 	}
@@ -254,6 +262,8 @@ func convertGoogleRecords(in []google.AssignmentRecord) []sync.AssignmentRecord 
 			ExternalID:  r.ExternalID,
 			Source:      r.Source,
 			IsCompleted: r.IsCompleted,
+
+			CompletionUnknown: r.CompletionUnknown,
 		}
 	}
 	return out

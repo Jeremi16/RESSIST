@@ -87,7 +87,7 @@ export function TimelineFilter({ value, onChange, disabled }: TimelineFilterProp
                       className={cn(
                         "w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 group",
                         isActive 
-                          ? "bg-[#0059D0] text-white/20" 
+                          ? "bg-[#0059D0] text-white" 
                           : "text-black/70 hover:bg-[#F5F5F5] hover:text-black"
                       )}
                     >

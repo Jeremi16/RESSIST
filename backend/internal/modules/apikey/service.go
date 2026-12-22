@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jeremi16/ressist-api/internal/config"
@@ -19,12 +20,12 @@ import (
 )
 
 var (
-	ErrTooManyKeys      = errors.New("too many api keys")
-	ErrNotFound         = errors.New("api key not found")
-	ErrExpired          = errors.New("api key expired")
-	ErrRevoked          = errors.New("api key revoked")
-	ErrInvalidName      = errors.New("invalid name")
-	ErrInvalidExpiry    = errors.New("invalid expiry")
+	ErrTooManyKeys   = errors.New("too many api keys")
+	ErrNotFound      = errors.New("api key not found")
+	ErrExpired       = errors.New("api key expired")
+	ErrRevoked       = errors.New("api key revoked")
+	ErrInvalidName   = errors.New("invalid name")
+	ErrInvalidExpiry = errors.New("invalid expiry")
 )
 
 type Service struct {
@@ -64,7 +65,7 @@ func generateRawKey(cfg *config.Config) (raw string, prefix string, err error) {
 // Create creates a new API key for user, returns the raw key once.
 func (s *Service) Create(ctx context.Context, userID string, name string, expiresInDays *int) (*models.ApiKey, string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 64 {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
 		return nil, "", ErrInvalidName
 	}
 	var count int64

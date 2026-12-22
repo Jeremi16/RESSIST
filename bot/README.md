@@ -14,7 +14,7 @@ Telegram (getUpdates long-poll 60s) → bot/internal/telegram/bot.go
                                         └─→ /status → GetUser
               ┌─ cron WIB ─→ bot/internal/scheduler/scheduler.go
               │              ├─ 0 7 * * *  morning briefing
-              │              ├─ 0 9 (24h) / 0 12 (12h) / 0 18 (6h) / 0 21 (3h) / 0 * * * * (1h)
+              │              ├─ */10 * * * *  reminders (24/12/6/3/1 jam)
               │              └─→ API /internal/scheduler/* + Bot.Send(Markdown)
               │
 API :8080 ────┘   (X-Bot-Token + X-Act-As-User)
@@ -57,7 +57,7 @@ docker compose logs -f bot
 
 | Command | Alias | Deskripsi |
 |---------|-------|-----------|
-| `/start [KODE]` | — | Hubungkan akun. KODE 6-char dari dashboard `POST /v1/user/telegram/verify-code`. Plain `6-char` tanpa `/start` juga bisa. |
+| `/start [KODE]` | — | Hubungkan akun. KODE 8-char dari dashboard `POST /v1/user/telegram/verify-code`. Plain `8-char` tanpa `/start` juga bisa. |
 | `/help` | — | Daftar perintah |
 | `/tugas` | `/list` | Semua tugas pending (deadline ASC) + inline `✅` max 5 |
 | `/hariini` | `/today` | Deadline hari ini s/d besok (`-1h → endOfNextDay`) |
@@ -79,11 +79,9 @@ Cron WIB (Asia/Jakarta):
 | Cron | Hours before | Deskripsi |
 |------|--------------|-----------|
 | `0 7 * * *` | briefing | `GET /internal/scheduler/briefing-candidates` → per user `GET /v1/assignments` pending window `now → endOfNextDay` |
-| `0 9 * * *` | `24h` | `GET /internal/scheduler/due?hours_before=24&window_minutes=30` |
-| `0 12 * * *` | `12h` | — |
-| `0 18 * * *` | `6h` | — |
-| `0 21 * * *` | `3h` | — |
-| `0 * * * *` | `1h` | Tiap jam |
+| `*/10 * * * *` | `24h, 12h, 6h, 3h, 1h` | Tiap bucket: `GET /internal/scheduler/due?hours_before=N&window_minutes=12` |
+
+Filter muted/kelas/keyword dikerjakan API; bot hanya mengecek `reminder_hours`. **Deploy backend sebelum bot.**
 
 Flow `sendReminders`: skip `completed/nil chat/containsReminder(key)` → `buildReminder` (emoji `🚨 <=3h, ⚠️ <=12h, 📌`, deadline WIB `Monday,2 Jan 15:04 WIB`) → `Bot.Send` → `MarkReminderSent` (append `reminders_sent`).
 
@@ -101,6 +99,7 @@ bot/
 ├── internal/
 │   ├── config/config.go
 │   ├── client/api.go
+│   ├── markdown/markdown.go
 │   ├── telegram/{bot.go,format.go}
 │   └── scheduler/scheduler.go
 └── Dockerfile

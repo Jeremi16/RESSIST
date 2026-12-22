@@ -20,7 +20,7 @@ type Module struct {
 // New creates a new calendar Module.
 func New(db *gorm.DB, cfg *config.Config) (*Module, error) {
 	svc := NewService(db, cfg)
-	handler := NewHandlerWithService(db, cfg, svc)
+	handler := NewHandlerWithService(db, svc)
 
 	return &Module{
 		Service:      svc,
@@ -30,6 +30,3 @@ func New(db *gorm.DB, cfg *config.Config) (*Module, error) {
 		MoodleClient: svc.MoodleClient(),
 	}, nil
 }
-
-// SyncProviders delegates to Service for external use.
-func (m *Module) SyncProviders() *Service { return m.Service }

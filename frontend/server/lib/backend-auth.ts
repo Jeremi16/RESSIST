@@ -12,22 +12,14 @@ export interface BackendAuthCallResult {
   rotatedRefreshToken?: string;
 }
 
-function getSetCookieHeaders(headers: Headers): string[] {
-  // Node 18+/Vercel: Headers.getSetCookie() ada; fallback ke get("set-cookie").
+/** Nilai mentah cookie `name` dari semua header Set-Cookie backend. */
+export function readSetCookie(headers: Headers, name: string): string | undefined {
   // WAJIB baca semuanya: backend bisa mengirim beberapa Set-Cookie dan token
   // hasil rotasi hilang (= sesi mati saat grace habis) kalau hanya baca satu.
-  const anyHeaders = headers as unknown as { getSetCookie?: () => string[] };
-  if (typeof anyHeaders.getSetCookie === "function") {
-    return anyHeaders.getSetCookie();
-  }
-  const single = headers.get("set-cookie");
-  return single ? [single] : [];
-}
-
-function extractRefreshToken(headers: Headers): string | undefined {
-  for (const sc of getSetCookieHeaders(headers)) {
-    const match = sc.match(/refresh_token=([^;]+)/);
-    if (match?.[1]) return match[1];
+  for (const line of headers.getSetCookie()) {
+    const pair = line.split(";", 1)[0];
+    const eq = pair.indexOf("=");
+    if (pair.slice(0, eq).trim() === name) return pair.slice(eq + 1).trim() || undefined;
   }
   return undefined;
 }
@@ -109,10 +101,24 @@ function putCachedAccess(
   }
 }
 
+/** Lupakan access token milik sesi ini (logout, atau ditolak backend). */
+export function forgetAccess(refreshToken: string): void {
+  const accessToken = accessCache.get(refreshToken)?.accessToken;
+  refreshPromises.delete(refreshToken);
+  accessCache.delete(refreshToken);
+  // Entri yang sama juga tersimpan di bawah token sebelum/sesudah rotasi.
+  for (const [key, value] of accessCache) {
+    if (value.accessToken === accessToken) {
+      accessCache.delete(key);
+      refreshPromises.delete(key);
+    }
+  }
+}
+
 async function refreshAccessToken(
   c: Context,
+  refreshToken: string | undefined,
 ): Promise<RefreshSuccess | RefreshFailure> {
-  const refreshToken = getCookie(c, REFRESH_COOKIE_NAME);
   if (!refreshToken) {
     console.warn("[refreshAccessToken] No refresh_token cookie found");
     return { unauthorized: true, status: 401 };
@@ -155,7 +161,7 @@ async function refreshAccessToken(
 
       const result: RefreshSuccess = {
         accessToken: payload.access_token,
-        rotatedRefreshToken: extractRefreshToken(response.headers),
+        rotatedRefreshToken: readSetCookie(response.headers, REFRESH_COOKIE_NAME),
       };
       // Index di bawah token lama DAN token baru (kalau rotasi) agar request
       // berikut (yang bawa cookie baru) tetap hit cache.
@@ -181,6 +187,15 @@ async function refreshAccessToken(
   return promise;
 }
 
+function refreshFailed(failure: RefreshFailure): BackendAuthCallResult {
+  // Sesi benar-benar mati (backend 401): hapus cookie via pemanggil.
+  if (failure.unauthorized) return { status: 401, body: { error: "Unauthorized" } };
+  // Transient (429/5xx/network): teruskan status asli agar UI tampil
+  // "coba lagi", BUKAN auto-logout. applyBackendAuthCookies hanya
+  // menghapus cookie saat 401, jadi sesi tetap utuh.
+  return { status: failure.status, body: { error: "Upstream error" } };
+}
+
 export async function callBackendAsUser(
   c: Context,
   path: string,
@@ -189,26 +204,46 @@ export async function callBackendAsUser(
     body?: unknown;
   } = {},
 ): Promise<BackendAuthCallResult> {
-  const refreshed = await refreshAccessToken(c);
-  if (!("accessToken" in refreshed)) {
-    if (refreshed.unauthorized) {
-      // Sesi benar-benar mati (backend 401): hapus cookie via pemanggil.
-      return { status: 401, body: { error: "Unauthorized" } };
-    }
-    // Transient (429/5xx/network): teruskan status asli agar UI tampil
-    // "coba lagi", BUKAN auto-logout. applyBackendAuthCookies hanya
-    // menghapus cookie saat 401, jadi sesi tetap utuh.
-    return { status: refreshed.status, body: { error: "Upstream error" } };
-  }
+  const cookieToken = getCookie(c, REFRESH_COOKIE_NAME);
+  const fromCache = !!cookieToken && getCachedAccess(cookieToken) !== null;
+  let refreshed = await refreshAccessToken(c, cookieToken);
+  if (!("accessToken" in refreshed)) return refreshFailed(refreshed);
 
-  const response = await fetch(`${getBackendBaseUrl()}${path}`, {
-    method: init.method || "GET",
-    headers: {
-      Authorization: `Bearer ${refreshed.accessToken}`,
-      "Content-Type": "application/json",
-    },
-    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-  });
+  const send = (accessToken: string) =>
+    fetch(`${getBackendBaseUrl()}${path}`, {
+      method: init.method || "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    });
+
+  let response: Response;
+  try {
+    response = await send(refreshed.accessToken);
+    if (response.status === 401 && fromCache && cookieToken) {
+      // Access token di cache sudah tidak laku (mis. secret dirotasi), tapi
+      // refresh token bisa saja masih sah: coba sekali lagi sebelum 401
+      // menghapus sesi. Pakai token hasil rotasi, bukan yang lama: memakai
+      // ulang token lama dianggap pencurian oleh backend.
+      const latest = refreshed.rotatedRefreshToken ?? cookieToken;
+      forgetAccess(cookieToken);
+      refreshed = await refreshAccessToken(c, latest);
+      if (!("accessToken" in refreshed)) return refreshFailed(refreshed);
+      response = await send(refreshed.accessToken);
+    }
+  } catch (error) {
+    // Backend tak terjangkau: transient, sesi dipertahankan. Token hasil
+    // rotasi tetap diteruskan agar browser tidak tertinggal di token lama.
+    console.error(`[bff] ${path} unreachable:`, error);
+    return {
+      status: 502,
+      body: { error: "Upstream error" },
+      rotatedRefreshToken:
+        "accessToken" in refreshed ? refreshed.rotatedRefreshToken : undefined,
+    };
+  }
 
   let parsedBody: unknown = null;
   try {
@@ -223,5 +258,3 @@ export async function callBackendAsUser(
     rotatedRefreshToken: refreshed.rotatedRefreshToken,
   };
 }
-
-export { clearSession };

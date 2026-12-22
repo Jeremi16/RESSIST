@@ -5,29 +5,7 @@ import { AlertCircle, ArrowLeft, BookMarked, Clock, GraduationCap, Bell, Calenda
 import { useToast } from "@/components/ui/toast-provider";
 import { apiFetch } from "@/src/lib/api-client";
 import { useAuthStatus } from "@/src/hooks/use-auth-status";
-
-function mapErrorToMessage(error: string): string {
-  const errorMap: Record<string, string> = {
-    oauth_denied: "Login dibatalkan. Silakan coba lagi.",
-    "oauth_error: access_denied": "Akses ditolak. Anda membatalkan login Google.",
-    missing_code_or_state: "Terjadi kesalahan teknis. Silakan coba lagi.",
-    state_mismatch: "Sesi tidak valid. Silakan refresh halaman dan coba lagi.",
-    exchange_failed: "Gagal menghubungkan ke Google. Silakan coba lagi.",
-    userinfo_failed: "Gagal mengambil data pengguna. Silakan coba lagi.",
-    google_userinfo_invalid: "Data akun Google tidak lengkap. Silakan coba akun Google lain.",
-    email_domain_not_allowed: "Akun tidak diizinkan. Gunakan email domain student.itera.ac.id.",
-    user_identity_conflict: "Akun Google ini bentrok dengan data akun lama. Hubungi admin.",
-    user_upsert_failed: "Gagal menyimpan data pengguna. Silakan coba lagi.",
-    token_upsert_failed: "Gagal menyimpan token. Silakan coba lagi.",
-    refresh_create_failed: "Gagal membuat sesi. Silakan coba lagi.",
-  };
-  if (error.startsWith("oauth_error:")) {
-    const oauthError = errorMap[error];
-    if (oauthError) return oauthError;
-    return "Terjadi kesalahan saat login dengan Google. Silakan coba lagi.";
-  }
-  return errorMap[error] || error || "Terjadi kesalahan. Silakan coba lagi.";
-}
+import { mapErrorToMessage } from "@/src/lib/login-errors";
 
 type Tile = { icon?: LucideIcon; logo?: boolean; tone: "solid" | "soft" | "fade" | "ghost" };
 
@@ -94,9 +72,9 @@ function LoginContent() {
     const errorParam = searchParams.get("error");
     const reasonParam = searchParams.get("reason");
     if (errorParam) {
-      const decodedError = decodeURIComponent(errorParam);
-      if (decodedError === "oauth" && reasonParam) setError(mapErrorToMessage(reasonParam));
-      else setError(mapErrorToMessage(decodedError));
+      // searchParams sudah men-decode; decode kedua melempar error pada "%".
+      if (errorParam === "oauth" && reasonParam) setError(mapErrorToMessage(reasonParam));
+      else setError(mapErrorToMessage(errorParam));
     } else if (reasonParam && reasonParam !== "session-expired") {
       setError(mapErrorToMessage(reasonParam));
     }

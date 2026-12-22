@@ -1,12 +1,14 @@
 package assignment
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jeremi16/ressist-api/internal/models"
 	"github.com/jeremi16/ressist-api/internal/pkg/classcode"
+	"github.com/jeremi16/ressist-api/internal/pkg/coursealias"
 	"github.com/jeremi16/ressist-api/internal/shared/middleware"
 	"gorm.io/gorm"
 )
@@ -60,35 +62,40 @@ func (h *Handler) CompleteAssignment(c *gin.Context) {
 		return
 	}
 
-	// Classroom tasks are read-only (full source of truth from Classroom)
-	var existingSource struct {
-		Source string `gorm:"column:source"`
-		Status string `gorm:"column:status"`
+	ctx := c.Request.Context()
+	var event models.Event
+	err := h.db.WithContext(ctx).
+		Select("id", "source", "completed", "completed_at").
+		Where("id = ? AND user_id = ?", req.AssignmentID, userID).
+		First(&event).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Assignment not found"})
+		return
 	}
-	if err := h.db.Table("events").Select("source, status").Where("id = ? AND user_id = ?", req.AssignmentID, userID).Scan(&existingSource).Error; err == nil {
-		if existingSource.Source == "google_classroom" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Classroom tasks are read-only, status follows Classroom"})
-			return
-		}
-		if existingSource.Status == "missed" {
-			// Allow completing a missed task, but mark as completed
-		}
-	}
-
-	now := time.Now()
-	result := h.db.Exec(`
-		UPDATE events 
-		SET completed = true, completed_at = ?, status = 'completed', status_updated_at = ?, updated_at = ?
-		WHERE id = ? AND user_id = ?
-	`, now, now, now, req.AssignmentID, userID)
-
-	if result.Error != nil {
+	if err != nil {
+		// Continuing here would skip the read-only check below.
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update assignment"})
 		return
 	}
+	// Classroom is the source of truth for its own tasks.
+	if event.Source == "google_classroom" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Classroom tasks are read-only, status follows Classroom"})
+		return
+	}
 
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Assignment not found"})
+	now := time.Now()
+	if event.Completed && event.CompletedAt != nil {
+		// A repeated request (double tap, retry) keeps the first completion
+		// time; moving it made on-time tasks count as late.
+		now = *event.CompletedAt
+	}
+	if err := h.db.WithContext(ctx).Model(&event).Updates(map[string]interface{}{
+		"completed":         true,
+		"completed_at":      now,
+		"status":            "completed",
+		"status_updated_at": now,
+	}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update assignment"})
 		return
 	}
 
@@ -130,11 +137,12 @@ func (h *Handler) GetAssignments(c *gin.Context) {
 		MutedCourses         string  `gorm:"column:muted_courses"`
 		CourseKeywordFilters string  `gorm:"column:course_keyword_filters"`
 		CourseClassFilters   string  `gorm:"column:course_class_filters"`
+		CourseAliases        string  `gorm:"column:course_aliases"`
 	}
 	// WithContext so a client disconnect or the request deadline cancels the
 	// query instead of letting it run to completion for a gone caller.
 	ctx := c.Request.Context()
-	if err := h.db.WithContext(ctx).Table("users").Select("class_code, muted_courses, course_keyword_filters, course_class_filters").Where("id = ?", userID).Scan(&user).Error; err != nil {
+	if err := h.db.WithContext(ctx).Table("users").Select("class_code, muted_courses, course_keyword_filters, course_class_filters, course_aliases").Where("id = ?", userID).Scan(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user"})
 		return
 	}
@@ -145,14 +153,19 @@ func (h *Handler) GetAssignments(c *gin.Context) {
 	// excluded unless still pending.
 	cutoff := time.Now().AddDate(0, 0, -assignmentRetentionDays)
 	if err := h.db.WithContext(ctx).Raw(`
+		SELECT * FROM (
 		SELECT id, title, title as full_title, course, course as original_course, 
 		       class_code, deadline, COALESCE(completed, false) as completed, 
-		       completed_at, COALESCE(status,'pending') as status, status_updated_at, source, description, url
+		       completed_at, COALESCE(NULLIF(status, ''), CASE WHEN completed THEN 'completed' ELSE 'pending' END) as status, status_updated_at, source, description, url
 		FROM events
 		WHERE user_id = ?
 		  AND (deadline >= ? OR status = 'pending' OR status IS NULL OR status = '')
-		ORDER BY deadline ASC
+		-- Keep the newest rows: cutting from the other end dropped upcoming
+		-- tasks once a user had more than one page of history.
+		ORDER BY deadline DESC
 		LIMIT ?
+		) AS recent
+		ORDER BY deadline ASC, id ASC
 	`, userID, cutoff, maxAssignments).Scan(&assignments).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch assignments"})
 		return
@@ -176,9 +189,11 @@ func (h *Handler) GetAssignments(c *gin.Context) {
 		byID[a.ID] = a
 	}
 	filteredEvents := classcode.FilterWithCourseClass(events, user.MutedCourses, user.ClassCode, user.CourseKeywordFilters, user.CourseClassFilters)
+	aliases := coursealias.Parse(user.CourseAliases)
 	filtered := make([]declType, 0, len(filteredEvents))
 	for _, fe := range filteredEvents {
 		if row, ok := byID[fe.ID]; ok {
+			row.Course = coursealias.ApplyPtr(row.OriginalCourse, aliases)
 			filtered = append(filtered, row)
 		}
 	}

@@ -1,87 +1,47 @@
 package coursealias
 
 import (
-	"strconv"
 	"strings"
+
+	"github.com/jeremi16/ressist-api/internal/pkg/jsonfield"
+	"github.com/jeremi16/ressist-api/internal/pkg/text"
 )
 
-func splitJSONPairs(s string) []string {
-	var pairs []string
-	var current strings.Builder
-	inQuote := false
-	for i, r := range s {
-		if r == '"' && (i == 0 || s[i-1] != '\\') {
-			inQuote = !inQuote
-		}
-		if r == ',' && !inQuote {
-			pairs = append(pairs, current.String())
-			current.Reset()
-			continue
-		}
-		current.WriteRune(r)
-	}
-	if current.Len() > 0 {
-		pairs = append(pairs, current.String())
-	}
-	return pairs
-}
+// Parse reads the stored original name -> alias map. Entries with an empty
+// alias are dropped: they would blank out the course name.
+func Parse(jsonStr string) map[string]string { return jsonfield.StringMap(jsonStr) }
 
-func Parse(jsonStr string) map[string]string {
-	aliases := make(map[string]string)
-	if strings.TrimSpace(jsonStr) == "" || jsonStr == "{}" {
-		return aliases
-	}
-	trimmed := strings.TrimSpace(jsonStr)
-	trimmed = strings.TrimPrefix(trimmed, "{")
-	trimmed = strings.TrimSuffix(trimmed, "}")
-	if trimmed == "" {
-		return aliases
-	}
-	pairs := splitJSONPairs(trimmed)
-	for _, pair := range pairs {
-		parts := strings.SplitN(pair, ":", 2)
-		if len(parts) == 2 {
-			key := strings.Trim(strings.TrimSpace(parts[0]), `"`)
-			value := strings.Trim(strings.TrimSpace(parts[1]), `"`)
-			if key != "" {
-				aliases[key] = value
-			}
-		}
-	}
-	return aliases
-}
-
+// ToJSON encodes the alias map.
 func ToJSON(aliases map[string]string) string {
 	if len(aliases) == 0 {
 		return "{}"
 	}
-	var sb strings.Builder
-	sb.WriteString("{")
-	first := true
-	for k, v := range aliases {
-		if !first {
-			sb.WriteString(",")
-		}
-		first = false
-		sb.WriteString(strconv.Quote(k) + ":" + strconv.Quote(v))
-	}
-	sb.WriteString("}")
-	return sb.String()
+	return jsonfield.Marshal(aliases)
 }
 
+// Apply returns the alias for a course, or the trimmed name when it has none.
+// An exact match wins over a match that ignores case and repeated spaces.
 func Apply(courseName string, aliases map[string]string) string {
 	trimmed := strings.TrimSpace(courseName)
 	if trimmed == "" {
 		return ""
 	}
-	if alias, ok := aliases[trimmed]; ok {
+	if alias := strings.TrimSpace(aliases[trimmed]); alias != "" {
 		return alias
 	}
-	lowerTrimmed := strings.ToLower(trimmed)
+	normalized := text.Normalize(trimmed)
 	for original, alias := range aliases {
-		if strings.ToLower(original) == lowerTrimmed {
+		if alias = strings.TrimSpace(alias); alias != "" && text.Normalize(original) == normalized {
 			return alias
 		}
 	}
 	return trimmed
+}
+
+// ApplyPtr is Apply for a nullable column.
+func ApplyPtr(courseName *string, aliases map[string]string) *string {
+	if courseName == nil {
+		return nil
+	}
+	return text.NullableStringPointer(Apply(*courseName, aliases))
 }

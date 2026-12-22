@@ -36,7 +36,7 @@ Tugas dari LMS. `UserID` index + `uniqueIdx idx_user_sync_key` (`user_id + sync_
 | `deadline` | index, filter `>now && <=now+60d` |
 | `course`, `course_id` (FK Course), `class_code` | Matkul + kelas |
 | `reminders_sent` | `string "[]"` — JSON array `24h,12h,6h,3h,1h` |
-| `completed` / `completed_at` | Manual atau `markStaleAsCompleted` |
+| `completed` / `completed_at` | Manual, atau tugas hilang dari sumber sebelum deadline |
 | `source_id`, `url`, `description` | External ID + link |
 
 ### `Course` — `models/course.go`

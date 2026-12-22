@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * The real backend sometimes encodes collections as JSON STRINGS
@@ -35,7 +36,7 @@ object LenientStringListSerializer : KSerializer<List<String>> {
 
     private fun decodeList(el: JsonElement): List<String> {
         when (el) {
-            is JsonArray -> return el.mapNotNull { (it as? JsonPrimitive)?.content }
+            is JsonArray -> return el.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             is JsonPrimitive -> {
                 if (!el.isString) return emptyList()
                 val parsed: JsonElement = parseOrNull(el.content) ?: return emptyList()
@@ -68,7 +69,7 @@ object LenientStringMapSerializer : KSerializer<Map<String, String>> {
     private fun decodeMap(el: JsonElement): Map<String, String> {
         when (el) {
             is JsonObject -> return el.mapValues { (_, v: JsonElement) ->
-                (v as? JsonPrimitive)?.content.orEmpty()
+                (v as? JsonPrimitive)?.contentOrNull.orEmpty()
             }
             is JsonPrimitive -> {
                 if (!el.isString) return emptyMap()
@@ -94,9 +95,9 @@ object LenientNullableStringSerializer : KSerializer<String?> {
         require(decoder is JsonDecoder)
         val el: JsonElement = decoder.decodeJsonElement()
         when (el) {
-            is JsonPrimitive -> return el.content
+            is JsonPrimitive -> return el.contentOrNull // JsonNull -> null, bukan "null"
             is JsonArray -> {
-                val parts: List<String> = el.mapNotNull { (it as? JsonPrimitive)?.content }
+                val parts: List<String> = el.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 return "[" + parts.joinToString(",") + "]"
             }
             is JsonObject -> return el.toString()

@@ -16,6 +16,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.time.Duration.Companion.hours
 
+private val JAKARTA: ZoneId = ZoneId.of("Asia/Jakarta")
+
 /**
  * Local deadline reminders (no FCM). Alarms are exact when the OS grants
  * SCHEDULE_EXACT_ALARM, otherwise inexact-but-battery-friendly.
@@ -40,7 +42,6 @@ class ReminderScheduler(
         private const val KEY_CODES = "codes"
         private const val SNOOZE_PREFS = "ressist_snoozes"
         private const val MAX_TASKS = 100
-        private val JAKARTA: ZoneId = ZoneId.of("Asia/Jakarta")
     }
 
     private val alarmManager: AlarmManager
@@ -135,10 +136,12 @@ class ReminderScheduler(
 
     /** Rebuild the whole alarm set from current server data + prefs. */
     suspend fun rescheduleAll(now: Instant = Clock.System.now()) {
-        cancelAlarms()
-        // Data gagal dimuat -> penundaan tetap dipasang; tugasnya dicek saat berbunyi.
+        // Ambil data dulu: alarm lama baru dibuang bila penggantinya sudah ada.
+        // Kalau tidak, satu sync saat offline menghapus semua pengingat.
         val user = runCatching { users.get() }.getOrNull()
         val buckets = runCatching { assignments.buckets(now) }.getOrNull()
+        if (user != null && buckets != null) cancelAlarms()
+        // Penundaan tetap dipasang; tugasnya dicek saat berbunyi.
         restoreSnoozes(buckets?.upcoming?.map { it.id }?.toSet())
         if (user == null || buckets == null) return
         buckets.upcoming.take(MAX_TASKS).forEach { task ->
@@ -195,24 +198,24 @@ class ReminderScheduler(
             text = text,
         )
     }
+}
 
-    internal fun formatCountdown(deadline: Instant, ref: Instant): String {
-        val diff = deadline - ref
-        val hours = diff.inWholeHours
-        if (hours < 1) return "kurang dari 1 jam lagi"
-        if (hours < 24) return "$hours jam lagi"
-        val days = hours / 24
-        if (days == 1L) {
-            runCatching {
-                val dl = java.time.Instant.ofEpochMilli(deadline.toEpochMilliseconds()).atZone(JAKARTA)
-                val r = java.time.Instant.ofEpochMilli(ref.toEpochMilliseconds()).atZone(JAKARTA)
-                // Deadline 00.00 WIB tidak boleh jadi "besok": tampilkan "Hari ini".
-                if (dl.hour == 0 && dl.minute == 0) return "Hari ini"
-                // "1 hari" jadi "besok" hanya bila selisih <=24 jam dan beda hari WIB.
-                if (diff <= 24.hours && dl.toLocalDate() != r.toLocalDate()) return "besok"
-            }
-            return "1 hari lagi"
+internal fun formatCountdown(deadline: Instant, ref: Instant): String {
+    val diff = deadline - ref
+    val hours = diff.inWholeHours
+    if (hours < 1) return "kurang dari 1 jam lagi"
+    if (hours < 24) return "$hours jam lagi"
+    val days = hours / 24
+    if (days == 1L) {
+        runCatching {
+            val dl = java.time.Instant.ofEpochMilli(deadline.toEpochMilliseconds()).atZone(JAKARTA)
+            val r = java.time.Instant.ofEpochMilli(ref.toEpochMilliseconds()).atZone(JAKARTA)
+            // Deadline 00.00 WIB tidak boleh jadi "besok": tampilkan "Hari ini".
+            if (dl.hour == 0 && dl.minute == 0) return "Hari ini"
+            // "1 hari" jadi "besok" hanya bila selisih <=24 jam dan beda hari WIB.
+            if (diff <= 24.hours && dl.toLocalDate() != r.toLocalDate()) return "besok"
         }
-        return "$days hari lagi"
+        return "1 hari lagi"
     }
+    return "$days hari lagi"
 }

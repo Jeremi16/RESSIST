@@ -111,4 +111,7 @@ data class SyncSummary(
     val totalEvents: Int,
     val newAssignments: List<NewAssignmentInfo>,
     val message: String?,
-)
+) {
+    /** Semua sumber LMS gagal diambil, walau backend membalas 200. */
+    val failed: Boolean get() = message == "sync_failed"
+}

@@ -47,9 +47,10 @@ suspend inline fun <reified T> HttpResponse.bodyOrThrow(): T {
     if (!status.isSuccess()) throwForStatus(this)
     try {
         return body()
-    } catch (e: kotlinx.serialization.SerializationException) {
+    } catch (e: io.ktor.serialization.ContentConvertException) {
         // Backend shape drift (see LenientSerializers): surface as a typed
-        // error with a readable message instead of a raw crash dump.
+        // error with a readable message instead of a raw crash dump. Ktor
+        // wraps SerializationException, so that type never reaches us.
         throw RessistApiException(
             status.value,
             "invalid_response",
@@ -107,7 +108,8 @@ class AuthedHttpClient(
         if (retry && !path.startsWith("/v1/auth/refresh") &&
             isAccessExpired(storage.expiresAt())
         ) {
-            runCatching { refresher.refreshOrThrow() }
+            // Sertakan token lama: request paralel cukup satu kali refresh.
+            runCatching { refresher.refreshOrThrow(storage.accessToken()) }
         }
         val token = storage.accessToken()
         val response = client.request("$baseUrl$path") {

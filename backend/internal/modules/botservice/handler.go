@@ -10,6 +10,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jeremi16/ressist-api/internal/models"
+	"github.com/jeremi16/ressist-api/internal/pkg/classcode"
+	"github.com/jeremi16/ressist-api/internal/pkg/coursealias"
 	"gorm.io/gorm"
 )
 
@@ -192,7 +194,8 @@ func (h *Handler) VerifyTelegram(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	req.Code = strings.TrimSpace(req.Code)
+	// Codes are generated in upper case; people retype them in either.
+	req.Code = strings.ToUpper(strings.TrimSpace(req.Code))
 	req.ChatID = strings.TrimSpace(req.ChatID)
 	if req.Code == "" || req.ChatID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "code and chat_id are required"})
@@ -218,8 +221,8 @@ func (h *Handler) VerifyTelegram(c *gin.Context) {
 		First(&user).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			// A wrong guess must cost something, otherwise the code space can
-			// be swept silently. Attribute the failure to the user who owns an
-			// active code so the counter has somewhere to live.
+			// be swept silently. We do not know whose code was guessed, so the
+			// counter is keyed by the chat that is guessing.
 			h.recordFailedAttempt(c, req.ChatID)
 			c.JSON(http.StatusNotFound, gin.H{"error": "invalid or expired code"})
 			return
@@ -228,19 +231,17 @@ func (h *Handler) VerifyTelegram(c *gin.Context) {
 		return
 	}
 
-	// A wrong guess must cost something, otherwise the 8-character code space
-	// can be swept silently. The failure cannot be attributed to a user row
-	// (we do not know whose code was guessed), so the counter is keyed by the
-	// chat id that is doing the guessing.
-	if err := h.db.WithContext(c.Request.Context()).
-		Where("telegram_verify_code = ? AND telegram_verify_expires > ?", req.Code, time.Now()).
-		First(&user).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			h.recordFailedAttempt(c, req.ChatID)
-			c.JSON(http.StatusNotFound, gin.H{"error": "invalid or expired code"})
-			return
-		}
+	// One chat belongs to one account. Report it, instead of failing on the
+	// unique index with an opaque 500.
+	var bound int64
+	if err := h.db.WithContext(c.Request.Context()).Model(&models.User{}).
+		Where("telegram_chat_id = ? AND id <> ?", req.ChatID, user.ID).
+		Count(&bound).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database error"})
+		return
+	}
+	if bound > 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "chat already linked to another account"})
 		return
 	}
 
@@ -268,27 +269,34 @@ func (h *Handler) VerifyTelegram(c *gin.Context) {
 	})
 }
 
+// The gorm tag on ChatID matters: Scan maps columns by field name, so without
+// it the chat id silently came back null and the bot skipped every reminder.
 type dueAssignment struct {
-	ID            string     `json:"id"`
-	UserID        string     `json:"user_id"`
-	Title         string     `json:"title"`
-	Course        *string    `json:"course"`
-	ClassCode     *string    `json:"class_code"`
-	Deadline      time.Time  `json:"deadline"`
-	RemindersSent string     `json:"reminders_sent"`
-	ChatID        *string    `json:"telegram_chat_id"`
-	UserName      string     `json:"user_name"`
-	Completed     bool       `json:"completed"`
-	// User prefs for bot-side filtering (muted/class/keyword + reminder_hours)
+	ID     string  `json:"id"`
+	UserID string  `json:"user_id"`
+	Title  string  `json:"title"`
+	Course *string `json:"course"`
+	// OriginalCourse is the LMS name; preferences are keyed by it.
+	OriginalCourse *string   `json:"original_course"`
+	ClassCode      *string   `json:"class_code"`
+	Deadline       time.Time `json:"deadline"`
+	RemindersSent  string    `json:"reminders_sent"`
+	ChatID         *string   `json:"telegram_chat_id" gorm:"column:telegram_chat_id"`
+	UserName       string    `json:"user_name"`
+	Completed      bool      `json:"completed"`
+	// Filters are already applied here; they are still sent for older bots.
 	MutedCourses         string  `json:"muted_courses"`
 	UserClassCode        *string `json:"user_class_code"`
 	CourseKeywordFilters string  `json:"course_keyword_filters"`
+	CourseClassFilters   string  `json:"course_class_filters"`
 	ReminderHours        string  `json:"reminder_hours"`
+	CourseAliases        string  `json:"-"`
 }
 
 // GetDueAssignments returns assignments due ~hoursBefore from now with owner chat info.
 // GET /internal/scheduler/due?hours_before=24&window_minutes=30
-// Lets the stateless bot send reminders without DB access.
+// Lets the stateless bot send reminders without DB access. The owner's muted,
+// class and keyword filters are applied here, so the rules exist only once.
 func (h *Handler) GetDueAssignments(c *gin.Context) {
 	hoursBefore := atoiDefault(c.Query("hours_before"), 24)
 	windowMinutes := atoiDefault(c.Query("window_minutes"), 12)
@@ -302,17 +310,23 @@ func (h *Handler) GetDueAssignments(c *gin.Context) {
 	var rows []dueAssignment
 	if err := h.db.WithContext(c.Request.Context()).
 		Table("events").
-		Select("events.id, events.user_id, events.title, events.course, events.class_code, events.deadline, events.reminders_sent, events.completed, users.telegram_chat_id, users.name as user_name, users.muted_courses, users.class_code as user_class_code, users.course_keyword_filters, users.reminder_hours").
+		Select("events.id, events.user_id, events.title, events.course as original_course, events.class_code, events.deadline, events.reminders_sent, events.completed, users.telegram_chat_id, users.name as user_name, users.muted_courses, users.class_code as user_class_code, users.course_keyword_filters, users.course_class_filters, users.course_aliases, users.reminder_hours").
 		Joins("JOIN users ON users.id = events.user_id").
 		Where("events.deadline BETWEEN ? AND ? AND ((events.status = ? OR events.status IS NULL OR events.status = '') AND events.completed = ?) AND users.telegram_enabled = ? AND users.telegram_chat_id IS NOT NULL", start, end, "pending", false, true).
 		Scan(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database error"})
 		return
 	}
-	if rows == nil {
-		rows = []dueAssignment{}
+	due := make([]dueAssignment, 0, len(rows))
+	for _, row := range rows {
+		event := models.Event{Title: row.Title, Course: row.OriginalCourse, ClassCode: row.ClassCode}
+		if len(classcode.FilterWithCourseClass([]models.Event{event}, row.MutedCourses, row.UserClassCode, row.CourseKeywordFilters, row.CourseClassFilters)) == 0 {
+			continue
+		}
+		row.Course = coursealias.ApplyPtr(row.OriginalCourse, coursealias.Parse(row.CourseAliases))
+		due = append(due, row)
 	}
-	c.JSON(http.StatusOK, rows)
+	c.JSON(http.StatusOK, due)
 }
 
 type markSentRequest struct {
@@ -366,7 +380,7 @@ func (h *Handler) MarkReminderSent(c *gin.Context) {
 type briefingCandidate struct {
 	ID           string  `json:"id"`
 	Name         string  `json:"name"`
-	TelegramChat *string `json:"telegram_chat_id"`
+	TelegramChat *string `json:"telegram_chat_id" gorm:"column:telegram_chat_id"`
 }
 
 // GetBriefingCandidates returns users eligible for the morning briefing.
@@ -429,31 +443,11 @@ func containsReminder(reminders, key string) bool {
 	return false
 }
 
+// atoiDefault parses a non-negative integer, or returns def.
 func atoiDefault(s string, def int) int {
-	if strings.TrimSpace(s) == "" {
-		return def
-	}
-	var n int
-	if _, err := parseInt(s, &n); err != nil {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 0 {
 		return def
 	}
 	return n
 }
-
-func parseInt(s string, out *int) (int, error) {
-	var n int
-	for _, r := range strings.TrimSpace(s) {
-		if r < '0' || r > '9' {
-			return 0, errNotNumber
-		}
-		n = n*10 + int(r-'0')
-	}
-	*out = n
-	return n, nil
-}
-
-var errNotNumber = errString("not a number")
-
-type errString string
-
-func (e errString) Error() string { return string(e) }

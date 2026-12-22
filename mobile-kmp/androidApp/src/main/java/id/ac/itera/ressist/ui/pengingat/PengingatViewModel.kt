@@ -175,6 +175,14 @@ class PengingatViewModel(
                     runCatching { calendar.preview(force = true) }.getOrThrow()
                 }
                 runCatching { scheduler.rescheduleAll() }
+                if (syncItems?.failed == true) {
+                    runCatching { syncPrefs.setLastFail(now) }
+                    load()
+                    _state.update {
+                        it.copy(isSyncing = false, error = "Moodle/Classroom gagal dihubungi. Coba lagi nanti.")
+                    }
+                    return@launch
+                }
                 runCatching { syncPrefs.setLastSuccess(now) }
                 load()
                 val n = syncItems?.newAssignments?.size ?: 0

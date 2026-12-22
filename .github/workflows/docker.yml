@@ -38,6 +38,21 @@ jobs:
       fail-fast: false
       matrix:
         module: [backend, bot]
+    # Test yang butuh database (backend) dilewati bila URL ini kosong.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_DB: ressist
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d ressist"
+          --health-interval 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://test@127.0.0.1:5432/ressist?sslmode=disable
     defaults:
       run:
         working-directory: ./${{ matrix.module }}
@@ -57,8 +72,7 @@ jobs:
       - name: go vet
         run: go vet ./...
 
-      # -race: seluruh test bersifat unit murni (tidak butuh Postgres), tapi
-      # limiter & klaim sync memakai state bersama — race detector menangkap
+      # -race: limiter & klaim sync memakai state bersama — race detector menangkap
       # regresi konkurensi yang lolos di `go test` biasa.
       - name: go test -race
         run: go test -race ./...

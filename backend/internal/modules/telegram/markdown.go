@@ -1,30 +1,53 @@
 package telegram
 
-import "strings"
-
-// markdownEscaper escapes the characters Telegram's legacy Markdown parse mode
-// treats as formatting.
-//
-// Every message built here interpolates values that come from the LMS (course
-// names, assignment titles) or from the user (their display name). An
-// unbalanced "_", "*", "`", "[" or "]" makes Telegram reject the entire
-// message with "400 Bad Request: can't parse entities" — so the notification
-// is not merely ugly, it is never delivered, and there is no retry.
-// maxBriefingAssignments caps how many tasks go into one briefing message.
-// Telegram rejects messages over 4096 characters, and building the body from an
-// unbounded backlog wastes memory before that rejection.
-const maxBriefingAssignments = 50
-
-var markdownEscaper = strings.NewReplacer(
-	"_", "\\_",
-	"*", "\\*",
-	"`", "\\`",
-	"[", "\\[",
-	"]", "\\]",
+import (
+	"strings"
+	"unicode/utf16"
 )
 
-// escapeMarkdown makes an arbitrary string safe to interpolate into a Markdown
-// message body.
+const (
+	// maxBriefingAssignments bounds the briefing query.
+	maxBriefingAssignments = 50
+	// maxMessageUnits is Telegram's 4096 limit, counted in UTF-16 units, with
+	// room left for the closing lines.
+	maxMessageUnits = 3800
+	// maxFieldRunes caps one interpolated title or course name.
+	maxFieldRunes = 300
+)
+
+// Telegram's legacy Markdown only accepts "\" before these four characters.
+// "]" is not one of them: escaping it prints the backslash.
+var markdownEscaper = strings.NewReplacer("_", "\\_", "*", "\\*", "`", "\\`", "[", "\\[")
+
+// escapeMarkdown makes an arbitrary string safe to place OUTSIDE an entity.
+//
+// Titles, course names and display names come from the LMS or the user. One
+// unbalanced marker makes Telegram reject the whole message with "400 can't
+// parse entities", so the notification is never delivered.
 func escapeMarkdown(s string) string {
 	return markdownEscaper.Replace(s)
+}
+
+// boldMarkdown renders an arbitrary string in bold. Escapes do not work inside
+// an entity, so each "*" is written between two bold runs.
+func boldMarkdown(s string) string {
+	parts := strings.Split(s, "*")
+	for i, part := range parts {
+		if part != "" {
+			parts[i] = "*" + part + "*"
+		}
+	}
+	return strings.Join(parts, "\\*")
+}
+
+func truncate(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:max-1])) + "…"
+}
+
+func messageUnits(s string) int {
+	return len(utf16.Encode([]rune(s)))
 }

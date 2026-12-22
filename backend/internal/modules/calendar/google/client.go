@@ -23,7 +23,13 @@ import (
 	"gorm.io/gorm"
 )
 
-const upcomingWindowDays = 60
+const (
+	upcomingWindowDays = 60
+	// recentPastDays keeps just-expired work in the result so its submission
+	// state is still read. Dropping it at the deadline made the sync treat it
+	// as gone and record it as done, whether or not it was handed in.
+	recentPastDays = 7
+)
 
 // maxPages bounds every paginated Google Classroom list call. A page holds up
 // to 100 records, so 50 pages = 5.000 records per collection. Without this cap
@@ -74,6 +80,9 @@ type AssignmentRecord struct {
 	ExternalID  string
 	Source      string
 	IsCompleted bool
+	// CompletionUnknown is set when the submission state could not be read.
+	// IsCompleted is then meaningless and must not overwrite a stored state.
+	CompletionUnknown bool
 }
 
 // GoogleCourse represents a Google Classroom course.
@@ -120,11 +129,11 @@ type GoogleCourseWorkResponse struct {
 
 // StudentSubmission represents a Google Classroom submission state.
 type StudentSubmission struct {
-	ID         string  `json:"id"`
-	CourseID   string  `json:"courseId"`
-	CourseWorkID string `json:"courseWorkId"`
-	State      string  `json:"state"` // NEW, CREATED, TURNED_IN, RETURNED, RECLAIMED_BY_STUDENT
-	Late       bool    `json:"late"`
+	ID            string   `json:"id"`
+	CourseID      string   `json:"courseId"`
+	CourseWorkID  string   `json:"courseWorkId"`
+	State         string   `json:"state"` // NEW, CREATED, TURNED_IN, RETURNED, RECLAIMED_BY_STUDENT
+	Late          bool     `json:"late"`
 	AssignedGrade *float64 `json:"assignedGrade"`
 }
 
@@ -135,8 +144,9 @@ type StudentSubmissionsResponse struct {
 
 // Client handles Google Classroom API interactions.
 type Client struct {
-	db  *gorm.DB
-	cfg *config.Config
+	db   *gorm.DB
+	cfg  *config.Config
+	http *http.Client
 	// sf serialises token refresh per user within this process. Without it,
 	// two concurrent requests both observe an expired token, both call Google,
 	// and both write — the loser either clobbers the winner or, when Google
@@ -146,7 +156,12 @@ type Client struct {
 
 // New creates a new Google Client.
 func New(db *gorm.DB, cfg *config.Config) *Client {
-	return &Client{db: db, cfg: cfg}
+	return NewWithHTTPClient(db, cfg, &http.Client{Timeout: 12 * time.Second})
+}
+
+// NewWithHTTPClient is New with the client used for every Google call.
+func NewWithHTTPClient(db *gorm.DB, cfg *config.Config, httpClient *http.Client) *Client {
+	return &Client{db: db, cfg: cfg, http: httpClient}
 }
 
 // FetchGoogleClassroomAssignments fetches assignments from Google Classroom.
@@ -189,6 +204,7 @@ func (c *Client) FetchAssignmentsFromCourses(ctx context.Context, accessToken st
 func (c *Client) FetchAssignmentsFromCoursesWithStats(ctx context.Context, accessToken string, courses []GoogleCourse) ([]AssignmentRecord, *CourseFetchStats, error) {
 	now := time.Now()
 	cutoff := now.Add(time.Hour * 24 * upcomingWindowDays)
+	oldest := now.Add(-time.Hour * 24 * recentPastDays)
 
 	stats := &CourseFetchStats{TotalCourses: len(courses)}
 	// Concurrency for courseWork fetching.
@@ -235,7 +251,7 @@ func (c *Client) FetchAssignmentsFromCoursesWithStats(ctx context.Context, acces
 					skippedNoDeadline++
 					continue
 				}
-				if !deadline.After(now) {
+				if !deadline.After(oldest) {
 					skippedPast++
 					continue
 				}
@@ -243,22 +259,19 @@ func (c *Client) FetchAssignmentsFromCoursesWithStats(ctx context.Context, acces
 					skippedFar++
 					continue
 				}
-				// Check submission state for accurate completed (best-effort, ignore errors).
-				isCompleted := false
-				if subs, err := c.FetchStudentSubmissions(ctx, accessToken, course.ID, work.ID); err == nil {
-					for _, sub := range subs {
-						if sub.State == "TURNED_IN" || sub.State == "RETURNED" || sub.AssignedGrade != nil {
-							isCompleted = true
-							break
-						}
-					}
-					if isCompleted {
-						log.Printf("[google] work completed course=%s work=%s", course.ID, work.ID)
-					}
-				} else {
-					// Graceful: 403 insufficient scope (user not re-consented) -> treat as not completed
-					if !strings.Contains(err.Error(), "403") {
+				isCompleted, completionUnknown := false, false
+				subs, err := c.FetchStudentSubmissions(ctx, accessToken, course.ID, work.ID)
+				if err != nil {
+					completionUnknown = true
+					// 403 = the user never granted the submissions scope; expected.
+					if !strings.Contains(err.Error(), "status=403") {
 						log.Printf("[google] FetchStudentSubmissions failed course=%s work=%s err=%v", course.ID, work.ID, err)
+					}
+				}
+				for _, sub := range subs {
+					if sub.State == "TURNED_IN" || sub.State == "RETURNED" || sub.AssignedGrade != nil {
+						isCompleted = true
+						break
 					}
 				}
 				workURL := strings.TrimSpace(work.CourseWorkURL)
@@ -283,6 +296,8 @@ func (c *Client) FetchAssignmentsFromCoursesWithStats(ctx context.Context, acces
 					ExternalID:  work.ID,
 					Source:      "google_classroom",
 					IsCompleted: isCompleted,
+
+					CompletionUnknown: completionUnknown,
 				})
 			}
 			mu.Lock()
@@ -422,10 +437,6 @@ func (c *Client) FetchStudentSubmissions(ctx context.Context, accessToken, cours
 			break
 		}
 		pageToken = resp.NextPageToken
-		// Typically 1 submission per student, no need for many pages.
-		if len(subs) >= 1 {
-			// still continue if paginated
-		}
 	}
 	return subs, nil
 }
@@ -439,8 +450,7 @@ func (c *Client) FetchGoogleJSON(ctx context.Context, endpoint string, accessTok
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 12 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
@@ -526,6 +536,8 @@ func (c *Client) RefreshGoogleToken(ctx context.Context, user *models.User, curr
 		seedToken.Expiry = user.GoogleTokenExpiry.UTC()
 	}
 
+	// Without this oauth2 uses http.DefaultClient, which has no timeout.
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.http)
 	refreshed, err := oauthConfig.TokenSource(ctx, seedToken).Token()
 	if err != nil {
 		return "", err
@@ -621,21 +633,8 @@ func convertGoogleDeadline(dueDate *GoogleDate, dueTime *GoogleTimeOfDay) (time.
 	return time.Date(dueDate.Year, time.Month(dueDate.Month), dueDate.Day, hours, minutes, 0, 0, time.UTC), true
 }
 
-func isValidDeadline(deadline, now, cutoff time.Time) bool {
-	return !deadline.IsZero() && deadline.After(now) && deadline.Before(cutoff)
-}
-
 func sortAssignmentsByDeadline(assignments []AssignmentRecord) {
 	sort.Slice(assignments, func(i, j int) bool {
 		return assignments[i].Deadline.Before(assignments[j].Deadline)
 	})
 }
-
-// Lowercase aliases for internal compatibility
-
-type googleCourse = GoogleCourse
-type googleCoursesResponse = GoogleCoursesResponse
-type googleDate = GoogleDate
-type googleTimeOfDay = GoogleTimeOfDay
-type googleCourseWork = GoogleCourseWork
-type googleCourseWorkResponse = GoogleCourseWorkResponse

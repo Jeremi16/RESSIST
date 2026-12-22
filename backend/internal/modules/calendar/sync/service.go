@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,6 +26,9 @@ type AssignmentRecord struct {
 	ExternalID  string
 	Source      string
 	IsCompleted bool
+	// CompletionUnknown means the provider could not report completion; the
+	// stored state is kept instead of being overwritten with "not completed".
+	CompletionUnknown bool
 }
 
 // NewAssignmentInfo represents a newly created assignment returned to the client.
@@ -151,8 +155,10 @@ func (s *SyncService) persist(
 			}
 			courseIDValue := text.NullableStringPointer(course.ID)
 
-			// Still apply alias to the string field for backward compatibility/simplicity
-			courseValue := text.NullableStringPointer(coursealias.Apply(assignment.Course, aliases))
+			// Store the provider's name. Mute, class and keyword preferences are
+			// keyed by it, so storing the alias here silently disabled them.
+			// Aliases are applied when a response is built.
+			courseValue := text.NullableStringPointer(assignment.Course)
 			sourceIDValue := text.NullableStringPointer(assignment.ExternalID)
 
 			var existing models.Event
@@ -161,24 +167,28 @@ func (s *SyncService) persist(
 				if !errors.Is(err, gorm.ErrRecordNotFound) {
 					return err
 				}
-				// Create new assignment
+				// Already over before we first saw it: not a new task.
+				if !assignment.Deadline.After(now) {
+					continue
+				}
 				if err := s.createAssignment(tx, assignment, userID, provider, key, courseValue, sourceIDValue, courseIDValue); err != nil {
 					return err
 				}
 				newAssignments = append(newAssignments, NewAssignmentInfo{
 					Title:    assignment.Title,
-					Course:   text.Dereference(courseValue, "Unknown Course"),
+					Course:   text.DefaultString(coursealias.Apply(assignment.Course, aliases), "Unknown Course"),
 					Deadline: assignment.Deadline.UTC(),
 					Source:   provider,
 				})
 				continue
 			}
 
-			// Update existing if changed
-			if s.needsUpdate(&existing, assignment, provider, courseValue, sourceIDValue, courseIDValue) {
-				if err := s.updateAssignment(tx, existing.ID, assignment, provider, courseValue, sourceIDValue, courseIDValue); err != nil {
-					return err
-				}
+			changes := diffAssignment(&existing, assignment, provider, courseValue, sourceIDValue, courseIDValue, now)
+			if len(changes) == 0 {
+				continue
+			}
+			if err := tx.Model(&models.Event{}).Where("id = ?", existing.ID).Updates(changes).Error; err != nil {
+				return err
 			}
 		}
 
@@ -188,6 +198,11 @@ func (s *SyncService) persist(
 
 		if provider == "moodle" {
 			return s.markStaleAsMissed(tx, userID, provider, keys, now)
+		}
+		// Gone after the deadline without a submission on record is a missed
+		// task. Gone before the deadline means the teacher withdrew it.
+		if err := s.markStaleAsMissed(tx.Where("deadline <= ?", now), userID, provider, keys, now); err != nil {
+			return err
 		}
 		return s.markStaleAsCompleted(tx, userID, provider, keys, now)
 	})
@@ -208,12 +223,21 @@ func buildAssignmentsByKey(assignments []AssignmentRecord, provider string) map[
 	return result
 }
 
-// getAssignmentKeys returns all keys from the assignments map.
+// getAssignmentKeys returns all keys, ordered by course. Two users syncing the
+// same new courses in different orders would otherwise wait on each other's
+// uncommitted course rows and deadlock.
 func getAssignmentKeys(assignments map[string]AssignmentRecord) []string {
 	keys := make([]string, 0, len(assignments))
 	for key := range assignments {
 		keys = append(keys, key)
 	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := assignments[keys[i]].Course, assignments[keys[j]].Course
+		if a != b {
+			return a < b
+		}
+		return keys[i] < keys[j]
+	})
 	return keys
 }
 
@@ -257,137 +281,86 @@ func (s *SyncService) createAssignment(
 	return tx.Create(&event).Error
 }
 
-// updateAssignment updates an existing assignment with per-provider semantics.
-// Moodle: monotonik false->true, tidak pernah revert completed=true ke false. Missed yang muncul lagi di-resurrect ke pending.
-// Classroom: full source of truth, completed mengikuti assignment.IsCompleted bidirectional.
-func (s *SyncService) updateAssignment(
-	tx *gorm.DB,
-	eventID string,
-	assignment AssignmentRecord,
-	provider string,
-	courseValue, sourceIDValue, courseIDValue *string,
-) error {
-	var existing models.Event
-	if err := tx.Where("id = ?", eventID).First(&existing).Error; err != nil {
-		return err
-	}
-
-	updateData := map[string]interface{}{
-		"title":       assignment.Title,
-		"course":      courseValue,
-		"course_id":   courseIDValue,
-		"class_code":  assignment.ClassCode,
-		"description": assignment.Description,
-		"url":         assignment.URL,
-		"deadline":    assignment.Deadline.UTC(),
-		"source":      provider,
-		"source_id":   sourceIDValue,
-	}
-
-	if provider == "moodle" {
-		// Moodle: never revert completed, only allow pending->completed or missed->pending resurrection
-		if existing.Status == "missed" {
-			// Resurrect: task reappeared in ICS
-			if assignment.IsCompleted {
-				updateData["completed"] = true
-				t := time.Now().UTC()
-				updateData["completed_at"] = t
-				updateData["status"] = "completed"
-				updateData["status_updated_at"] = t
-			} else {
-				updateData["status"] = "pending"
-				updateData["status_updated_at"] = time.Now().UTC()
-				// keep completed as is (false)
-			}
-		} else if !existing.Completed && assignment.IsCompleted {
-			t := time.Now().UTC()
-			updateData["completed"] = true
-			updateData["completed_at"] = t
-			updateData["status"] = "completed"
-			updateData["status_updated_at"] = t
-		} else {
-			// No status/completed change for moodle (prevent revert)
-			// still update other fields above
-		}
-	} else {
-		// Classroom: full source of truth bidirectional
-		completed := assignment.IsCompleted
-		var completedAt interface{}
-		var status string
-		var statusUpdatedAt interface{}
-		if completed {
-			t := time.Now().UTC()
-			completedAt = t
-			status = "completed"
-			statusUpdatedAt = t
-		} else {
-			completedAt = nil
-			status = "pending"
-			statusUpdatedAt = time.Now().UTC()
-		}
-		updateData["completed"] = completed
-		updateData["completed_at"] = completedAt
-		updateData["status"] = status
-		updateData["status_updated_at"] = statusUpdatedAt
-	}
-
-	return tx.Model(&models.Event{}).Where("id = ?", eventID).Updates(updateData).Error
-}
-
-// needsUpdate checks if assignment data has changed with per-provider completed semantics.
-func (s *SyncService) needsUpdate(
+// diffAssignment returns the columns to change so that existing matches the
+// provider's record; an empty map means nothing changed.
+func diffAssignment(
 	existing *models.Event,
 	assignment AssignmentRecord,
 	provider string,
 	courseValue, sourceIDValue, courseIDValue *string,
-) bool {
+	now time.Time,
+) map[string]interface{} {
+	changes := make(map[string]interface{})
 	if existing.Title != assignment.Title {
-		return true
+		changes["title"] = assignment.Title
 	}
-	if !stringsEqual(existing.Course, courseValue) {
-		return true
-	}
-	if !stringsEqual(existing.CourseID, courseIDValue) {
-		return true
-	}
-	if !stringsEqual(existing.ClassCode, assignment.ClassCode) {
-		return true
-	}
-	if !stringsEqual(existing.Description, assignment.Description) {
-		return true
-	}
-	if !stringsEqual(existing.URL, assignment.URL) {
-		return true
-	}
-	if !existing.Deadline.Truncate(time.Second).Equal(assignment.Deadline.UTC().Truncate(time.Second)) {
-		return true
-	}
-	if !stringsEqual(existing.SourceID, sourceIDValue) {
-		return true
-	}
-	if provider == "moodle" {
-		// Moodle: only pending->completed or missed resurrection triggers update
-		if existing.Status == "missed" {
-			return true
-		}
-		if !existing.Completed && assignment.IsCompleted {
-			return true
-		}
-		// true->false must not trigger (prevent revert)
-	} else {
-		if existing.Completed != assignment.IsCompleted {
-			return true
-		}
-		// Also check status divergence for classroom
-		expectedStatus := "pending"
-		if assignment.IsCompleted {
-			expectedStatus = "completed"
-		}
-		if existing.Status != expectedStatus && existing.Status != "" {
-			return true
+	for column, pair := range map[string][2]*string{
+		"course":      {existing.Course, courseValue},
+		"course_id":   {existing.CourseID, courseIDValue},
+		"class_code":  {existing.ClassCode, assignment.ClassCode},
+		"description": {existing.Description, assignment.Description},
+		"url":         {existing.URL, assignment.URL},
+		"source_id":   {existing.SourceID, sourceIDValue},
+	} {
+		if !stringsEqual(pair[0], pair[1]) {
+			changes[column] = pair[1]
 		}
 	}
-	return false
+	if !existing.Deadline.Truncate(time.Second).Equal(assignment.Deadline.Truncate(time.Second)) {
+		changes["deadline"] = assignment.Deadline.UTC()
+		// Reminders already sent were for the old deadline.
+		changes["reminders_sent"] = "[]"
+		changes["reminder_24h_sent"] = false
+	}
+
+	current := existing.Status
+	if current == "" {
+		current = statusPending
+		if existing.Completed {
+			current = statusCompleted
+		}
+	}
+	next := nextStatus(current, assignment, provider, now)
+	if next != current || existing.Completed != (next == statusCompleted) {
+		// completed_at is only touched on a real transition: rewriting it on
+		// every edit made tasks handed in on time look late.
+		changes["status"] = next
+		changes["status_updated_at"] = now
+		changes["completed"] = next == statusCompleted
+		if next == statusCompleted {
+			changes["completed_at"] = now
+		} else {
+			changes["completed_at"] = nil
+		}
+	}
+	return changes
+}
+
+const (
+	statusPending   = "pending"
+	statusCompleted = "completed"
+	statusMissed    = "missed"
+)
+
+// nextStatus applies the per-provider completion rules.
+//
+// Moodle's calendar says nothing about completion, so the user's own mark is
+// never reverted and a missed task that reappears is pending again. Classroom
+// is the source of truth in both directions.
+func nextStatus(current string, assignment AssignmentRecord, provider string, now time.Time) string {
+	open := statusPending
+	if !assignment.Deadline.After(now) {
+		open = statusMissed
+	}
+	switch {
+	case assignment.IsCompleted && !assignment.CompletionUnknown:
+		return statusCompleted
+	case current == statusCompleted && (provider == "moodle" || assignment.CompletionUnknown):
+		return statusCompleted
+	case assignment.CompletionUnknown && open == statusMissed:
+		return current
+	}
+	return open
 }
 
 // markStaleAsCompleted marks assignments that no longer exist in source as completed (for Classroom).
@@ -439,16 +412,6 @@ func (s *SyncService) markStaleAsMissed(
 		"status_updated_at": now,
 		"updated_at":        now,
 	}).Error
-}
-
-// deleteStaleAssignments is kept for backward compatibility but now delegates to markStaleAsCompleted.
-func (s *SyncService) deleteStaleAssignments(
-	tx *gorm.DB,
-	userID, provider string,
-	keys []string,
-	now time.Time,
-) error {
-	return s.markStaleAsCompleted(tx, userID, provider, keys, now)
 }
 
 // stringsEqual compares two string pointers for equality.

@@ -14,7 +14,7 @@ Kumpulan helper kecil yang dipakai lintas module. Semua stateless, 100% unit-tes
 | `text` | `text/text.go` | `Normalize(string)→string` (lower, trim, collapse) | `course` (keyword filter), `telegram` (muted check) |
 | `urlutil` | `urlutil/urlutil.go` | `IsLikelyMoodleCalendarURL(string)→bool` | `user.UpdateCurrentUser` validasi |
 | `sortutil` | `sortutil/sortutil.go` | `OrderClause(sort)→string` (`deadline_asc/desc/newest/oldest`) | `calendar.loadCachedEvents` |
-| `timeutil` | `timeutil/timeutil.go` | WIB helpers (cek file) | `calendar` (deadline WIB) |
+| `jsonfield` | `jsonfield/jsonfield.go` | `Strings`, `StringMap`, `StringsMap`, `Marshal` — baca/tulis kolom JSON preferensi, toleran terhadap baris lama | `classcode`, `coursealias` |
 | `classcode` / `coursealias` JSON | — | Simpan sebagai `string` JSON di `User`/`Event` | `models/user.go:32` |
 
 ## Contoh

@@ -25,8 +25,7 @@ val DEFAULT_CLASS_CODES = listOf("RA", "RB", "RC", "RD", "RE")
 fun parseSelectedClassCodes(raw: String?): List<String> {
     if (raw.isNullOrBlank()) return emptyList()
     runCatching {
-        val parsed = Json.decodeFromString(ListSerializer(String.serializer()), raw.trim())
-        if (parsed.isNotEmpty()) return parsed
+        return Json.decodeFromString(ListSerializer(String.serializer()), raw.trim())
     }
     // Fallback: koma-dipisah atau satu kode.
     return raw.split(",").map { it.trim().uppercase() }.filter { it.isNotEmpty() }

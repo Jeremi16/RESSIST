@@ -19,8 +19,8 @@ func NewHandler(svc *Service) *Handler {
 }
 
 type createRequest struct {
-	Name           string `json:"name" binding:"required"`
-	ExpiresInDays  *int   `json:"expires_in_days"`
+	Name          string `json:"name" binding:"required"`
+	ExpiresInDays *int   `json:"expires_in_days"`
 }
 
 type keyResponse struct {
@@ -37,11 +37,6 @@ type keyResponse struct {
 type createResponse struct {
 	keyResponse
 	ApiKey string `json:"api_key"` // raw key, only once
-}
-
-func toKeyResponse(k interface{ GetID() string }) keyResponse {
-	_ = k
-	return keyResponse{}
 }
 
 func formatTime(t *time.Time) *string {
@@ -101,7 +96,7 @@ func (h *Handler) Create(c *gin.Context) {
 		case errors.Is(err, ErrInvalidName):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid name (1-64 chars)"})
 		case errors.Is(err, ErrInvalidExpiry):
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expires_in_days (1-3650)"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expires_in_days (1-365)"})
 		case errors.Is(err, ErrTooManyKeys):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		default:

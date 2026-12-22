@@ -10,7 +10,6 @@ Tanggung jawab: listing tugas penuh (tanpa window deadline) dengan filter in-mem
 |------|-------|
 | `module.go` | `type Module{*Handler}` + `New(db)` |
 | `handler.go` | `GetAssignments`, `CompleteAssignment` |
-| `routes.go` | Mount `GET /` + `POST /complete` di `v1/assignments` |
 
 ## Routes
 

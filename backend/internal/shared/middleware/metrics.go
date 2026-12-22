@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -56,11 +57,19 @@ func HTTPMetrics() gin.HandlerFunc {
 			path = "unmatched"
 		}
 
+		// net/http accepts any token as a method, so it needs the same care.
+		method := c.Request.Method
+		switch method {
+		case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		default:
+			method = "other"
+		}
+
 		statusCode := c.Writer.Status()
 		status := strconv.Itoa(statusCode)
 
-		httpRequestsTotal.WithLabelValues(c.Request.Method, path, status).Inc()
-		httpRequestLatMS.WithLabelValues(c.Request.Method, path, status).Observe(float64(time.Since(start).Milliseconds()))
+		httpRequestsTotal.WithLabelValues(method, path, status).Inc()
+		httpRequestLatMS.WithLabelValues(method, path, status).Observe(float64(time.Since(start).Milliseconds()))
 	}
 }
 

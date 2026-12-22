@@ -9,10 +9,9 @@ Tanggung jawab: login Google, upsert user, rotasi refresh token (reuse detection
 | File | Peran |
 |------|-------|
 | `module.go` | `type Module{Service,*Handler,TokenService}` + `New(db,cfg)` + `SetCalendarProvider` |
-| `service.go` | `Service{db,cfg,tokens,oauthCfg,client}` — `UpsertGoogleUser`, `CreateRefreshToken`, `RotateRefreshToken`, `ExchangeGoogleCode`, `FetchGoogleUser` |
+| `service.go` | `Service{db,cfg,tokens,oauthCfg,client}` — `UpsertGoogleUser`, `CreateRefreshToken`, `RotateRefreshTokenEx`, `ExchangeGoogleCode`, `FetchGoogleUser` |
 | `token.go` | `TokenService{secret,ttl,iss=ressist-api,aud=ressist-frontend}` — `GenerateAccessToken`, `ParseAccessToken` (HS256) |
 | `handler.go` (621 baris) | 6 handler: `GoogleLogin`, `GoogleCallback`, `Refresh`, `Logout`, `Me`, `SyncAfterLogin` |
-| `routes.go` | `RegisterRoutes` dipanggil dari `router.registerAuthRoutes` |
 
 ## Routes
 
@@ -22,7 +21,7 @@ Semua di-mount 2x: legacy `/auth/*` + versioned `/v1/auth/*` (`router.go:79`). R
 |--------|------|------------|---------|-----------|
 | `GET` | `/v1/auth/google/login` | `AuthRateLimit` | `GoogleLogin` | 302 redirect ke Google, set `oauth_state` cookie 600s, `offline+include_granted_scopes` |
 | `GET` | `/v1/auth/google/callback` | `AuthRateLimit` | `GoogleCallback` | Validasi state, `ExchangeGoogleCode` (15s client), `FetchGoogleUser` `https://www.googleapis.com/oauth2/v3/userinfo`, `UpsertGoogleUser` (domain `@student.itera.ac.id` else `ErrEmailDomainNotAllowed`), `UpsertGoogleTokens` (`google_classroom_enabled=true`, `lms_last_synced_at=null`), `CreateRefreshToken` (48B base64url raw → `sha256` hash), set `refresh_token` httpOnly + redirect `FRONTEND_URL+SUCCESS_PATH` |
-| `POST` | `/v1/auth/refresh` | `AuthRateLimit` | `Refresh` | Baca cookie, `RotateRefreshToken` (atomik revoke old + create new, grace 30s race), reuse → `RevokeAll`, issue `GenerateAccessToken` 15m |
+| `POST` | `/v1/auth/refresh` | `AuthRateLimit` | `Refresh` | Baca cookie, `RotateRefreshTokenEx` (atomik revoke old + create new, grace 30s race), reuse → `RevokeAll`, issue `GenerateAccessToken` 15m |
 | `POST` | `/v1/auth/logout` | `AuthRateLimit` | `Logout` | Revoke current refresh (best effort) → `204`, clear cookie |
 | `GET` | `/v1/auth/me` | `AccessToken` | `Me` | `{id,email,name,avatar_url,email_verified}` |
 | `POST` | `/v1/auth/sync` | `AccessToken` | `SyncAfterLogin` | Trigger manual sync (lihat bawah) |

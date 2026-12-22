@@ -1,53 +1,60 @@
 package telegram
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/jeremi16/ressist-api/internal/config"
-	"gorm.io/gorm"
 )
 
-// telegramHTTPTimeout bounds every Bot API call.
-//
-// tgbotapi.NewBotAPI builds &http.Client{} with no Timeout, and its
-// MakeRequest uses http.NewRequest without a context — so neither the request
-// deadline from middleware.TimeoutContext nor a client disconnect can cancel
-// an in-flight send. One hanging upstream would pin a goroutine and a socket
-// indefinitely. Supplying our own client is the only way to bound it.
+// telegramHTTPTimeout bounds every Bot API call. tgbotapi sends without a
+// context, so the client timeout is the only thing that can end a hung call.
 const telegramHTTPTimeout = 10 * time.Second
 
-// Bot wraps telegram API with DB and config.
+var errTokenMissing = errors.New("telegram bot token is missing")
+
+// Bot sends messages through the Telegram Bot API.
+//
+// It never polls: getUpdates belongs to the standalone ressist-bot service,
+// and a second poller makes Telegram answer "Conflict: terminated by other
+// getUpdates request". Codes are redeemed at POST /internal/telegram/verify.
 type Bot struct {
 	api *tgbotapi.BotAPI
-	db  *gorm.DB
-	cfg *config.Config
 }
 
-// NewBot creates a new Telegram Bot instance.
-func NewBot(cfg *config.Config, db *gorm.DB) (*Bot, error) {
+// NewBot creates a sender. It makes no network call: tgbotapi.NewBotAPI calls
+// getMe, and one failed call at startup disabled Telegram until a restart.
+func NewBot(cfg *config.Config) (*Bot, error) {
+	return newBot(cfg, tgbotapi.APIEndpoint)
+}
+
+func newBot(cfg *config.Config, endpoint string) (*Bot, error) {
 	if cfg.TelegramBotToken == "" {
-		return nil, fmt.Errorf("telegram bot token is missing")
+		return nil, errTokenMissing
 	}
-	api, err := tgbotapi.NewBotAPIWithClient(cfg.TelegramBotToken, tgbotapi.APIEndpoint, &http.Client{
-		Timeout: telegramHTTPTimeout,
-	})
-	if err != nil {
-		return nil, err
+	api := &tgbotapi.BotAPI{
+		Token:  cfg.TelegramBotToken,
+		Client: &http.Client{Timeout: telegramHTTPTimeout},
+		Buffer: 100,
 	}
-	return &Bot{
-		api: api,
-		db:  db,
-		cfg: cfg,
-	}, nil
+	api.SetAPIEndpoint(endpoint)
+	return &Bot{api: api}, nil
 }
 
-// Polling (/start, /help, in-chat code redemption) intentionally lives in the
-// standalone ressist-bot service, not here. Running getUpdates from more than
-// one process makes Telegram return "Conflict: terminated by other getUpdates
-// request", and a second implementation of code verification meant two copies
-// of the security rules that had to be patched in lockstep. The single
-// authoritative redemption path is POST /internal/telegram/verify
-// (botservice.VerifyTelegram).
+// SendMessage sends a markdown message to a chat.
+func (b *Bot) SendMessage(chatID int64, message string) error {
+	msg := tgbotapi.NewMessage(chatID, message)
+	msg.ParseMode = tgbotapi.ModeMarkdown
+	_, err := b.api.Send(msg)
+	// A *url.Error prints the request URL, which contains the bot token, and
+	// callers put this error in HTTP responses.
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("telegram request failed: %w", urlErr.Err)
+	}
+	return err
+}

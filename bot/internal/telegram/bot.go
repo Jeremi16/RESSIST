@@ -2,8 +2,11 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +14,7 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/jeremi16/ressist-bot/internal/client"
 	"github.com/jeremi16/ressist-bot/internal/config"
+	"github.com/jeremi16/ressist-bot/internal/markdown"
 )
 
 // Bot polls Telegram and serves assignment queries 100% via ressist-api.
@@ -21,58 +25,55 @@ type Bot struct {
 }
 
 func New(cfg *config.Config, c *client.Client) (*Bot, error) {
+	return newBot(cfg, c, tgbotapi.APIEndpoint)
+}
+
+func newBot(cfg *config.Config, c *client.Client, endpoint string) (*Bot, error) {
 	if strings.TrimSpace(cfg.TelegramBotToken) == "" {
 		return nil, fmt.Errorf("TELEGRAM_BOT_TOKEN is missing")
 	}
-	api, err := tgbotapi.NewBotAPI(cfg.TelegramBotToken)
+	// The library logs failed polls itself, URL and token included.
+	_ = tgbotapi.SetLogger(redactingLogger{token: cfg.TelegramBotToken})
+	// tgbotapi's own client has no timeout. Long polling holds a request open
+	// for PollTimeout seconds, so allow a little more than that.
+	httpClient := &http.Client{Timeout: time.Duration(cfg.PollTimeout+15) * time.Second}
+	api, err := tgbotapi.NewBotAPIWithClient(cfg.TelegramBotToken, endpoint, httpClient)
 	if err != nil {
-		return nil, err
+		return nil, redact(err, cfg.TelegramBotToken)
 	}
 	return &Bot{api: api, client: c, cfg: cfg}, nil
+}
+
+// redact removes the bot token, which is part of every request URL and so of
+// every network error.
+func redact(err error, token string) error {
+	if err == nil || token == "" || !strings.Contains(err.Error(), token) {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), token, "<token>"))
+}
+
+type redactingLogger struct{ token string }
+
+func (l redactingLogger) Println(v ...interface{}) {
+	log.Print(strings.ReplaceAll(fmt.Sprintln(v...), l.token, "<token>"))
+}
+
+func (l redactingLogger) Printf(format string, v ...interface{}) {
+	log.Print(strings.ReplaceAll(fmt.Sprintf(format, v...), l.token, "<token>"))
+}
+
+// deliver sends anything and returns an error that is safe to log.
+func (b *Bot) deliver(c tgbotapi.Chattable) error {
+	_, err := b.api.Send(c)
+	return redact(err, b.cfg.TelegramBotToken)
 }
 
 // Send delivers a markdown message. Used by the scheduler too.
 func (b *Bot) Send(chatID int64, text string) error {
 	msg := tgbotapi.NewMessage(chatID, text)
-	msg.ParseMode = "Markdown"
-	_, err := b.api.Send(msg)
-	return err
-}
-
-// SendWithMarkup delivers a markdown message with inline keyboard. Used by scheduler for reminder buttons.
-func (b *Bot) SendWithMarkup(chatID int64, text string, markup *tgbotapi.InlineKeyboardMarkup) error {
-	msg := tgbotapi.NewMessage(chatID, text)
-	msg.ParseMode = "Markdown"
-	if markup != nil {
-		msg.ReplyMarkup = markup
-	}
-	_, err := b.api.Send(msg)
-	return err
-}
-
-// ReminderMarkup builds inline buttons for a reminder: [✅ Selesai] + [🔗 Buka] if URL exists.
-func ReminderMarkup(a client.Assignment) *tgbotapi.InlineKeyboardMarkup {
-	var rows [][]tgbotapi.InlineKeyboardButton
-	if !isClassroom(a) && !a.Completed {
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ Selesai", "done:"+a.ID),
-			tgbotapi.NewInlineKeyboardButtonData("🔍 Detail", "detail:"+a.ID),
-		))
-	} else if !a.Completed {
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("🔍 Detail", "detail:"+a.ID),
-		))
-	}
-	if a.URL != nil && strings.TrimSpace(*a.URL) != "" {
-		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonURL("🔗 Buka", strings.TrimSpace(*a.URL)),
-		))
-	}
-	if len(rows) == 0 {
-		return nil
-	}
-	m := tgbotapi.NewInlineKeyboardMarkup(rows...)
-	return &m
+	msg.ParseMode = tgbotapi.ModeMarkdown
+	return b.deliver(msg)
 }
 
 func (b *Bot) Start(ctx context.Context) error {
@@ -102,18 +103,23 @@ func (b *Bot) Start(ctx context.Context) error {
 				continue
 			}
 			text := strings.TrimSpace(msg.Text)
-			// Plain 6-char code behaves like /start <code> (legacy UX).
-			if len(text) == 6 {
+			// A bare code behaves like /start <code>.
+			if looksLikeCode(text) {
 				b.handleVerify(msg, text)
 			}
 		}
 	}
 }
 
+// verifyCode mirrors verifyCodeAlphabet and verifyCodeLength in ressist-api.
+var verifyCode = regexp.MustCompile(`^[A-HJ-NP-Z2-9]{8}$`)
+
+func looksLikeCode(text string) bool { return verifyCode.MatchString(strings.ToUpper(text)) }
+
 func (b *Bot) reply(chatID int64, text string) {
 	msg := tgbotapi.NewMessage(chatID, text)
-	msg.ParseMode = "Markdown"
-	if _, err := b.api.Send(msg); err != nil {
+	msg.ParseMode = tgbotapi.ModeMarkdown
+	if err := b.deliver(msg); err != nil {
 		log.Printf("send to %d failed: %v", chatID, err)
 	}
 }
@@ -126,13 +132,13 @@ func (b *Bot) handleCommand(msg *tgbotapi.Message) {
 			return
 		}
 		b.reply(msg.Chat.ID, fmt.Sprintf(
-			"Halo! Selamat datang di Ressist Bot. 🎓\n\nUntuk menghubungkan akun, buka Dashboard Ressist di website dan salin kode verifikasi Telegram Anda, lalu kirim di sini atau via `/start KODE`.\n\nContoh: `/start ABCD12`\n\nSetelah terhubung, coba `/tugas` untuk cek tugas.\n\nBot: @%s",
-			b.cfg.TelegramBotUsername,
+			"Halo! Selamat datang di Ressist Bot. 🎓\n\nUntuk menghubungkan akun, buka Dashboard Ressist di website dan salin kode verifikasi Telegram Anda, lalu kirim di sini atau via `/start KODE`.\n\nContoh: `/start ABCD2345`\n\nSetelah terhubung, coba `/tugas` untuk cek tugas.\n\nBot: @%s",
+			markdown.Escape(b.cfg.TelegramBotUsername),
 		))
 	case "help":
 		b.reply(msg.Chat.ID,
 			"Daftar Perintah:\n"+
-				"/start [KODE] - Menghubungkan akun\n"+
+				"/start KODE - Menghubungkan akun\n"+
 				"/tugas - Semua tugas belum selesai\n"+
 				"/hariini - Deadline hari ini s/d besok\n"+
 				"/minggu - Deadline 7 hari ke depan\n"+
@@ -167,37 +173,44 @@ func (b *Bot) handleVerify(msg *tgbotapi.Message, code string) {
 	}
 	res, err := b.client.VerifyTelegram(code, chatStr, username)
 	if err != nil {
-		b.reply(msg.Chat.ID, "❌ Kode verifikasi tidak valid atau sudah kadaluarsa. Silakan ambil kode baru di Dashboard.")
+		b.reply(msg.Chat.ID, verifyFailure(err))
 		return
 	}
-	b.reply(msg.Chat.ID, fmt.Sprintf("✅ Akun berhasil terhubung!\n\nHalo *%s*, Anda akan menerima notifikasi tugas di sini. Coba `/tugas` untuk cek tugas.", escape(res.Name)))
+	b.reply(msg.Chat.ID, fmt.Sprintf("✅ Akun berhasil terhubung!\n\nHalo %s, Anda akan menerima notifikasi tugas di sini. Coba `/tugas` untuk cek tugas.", markdown.Bold(res.Name)))
 }
 
-func (b *Bot) handleList(msg *tgbotapi.Message, title string, _ int) {
-	b.handleListFiltered(msg, "all", 0, 0)
+func verifyFailure(err error) string {
+	switch client.StatusOf(err) {
+	case http.StatusNotFound:
+		return "❌ Kode verifikasi tidak valid atau sudah kadaluarsa. Silakan ambil kode baru di Dashboard."
+	case http.StatusConflict:
+		return "❌ Akun Telegram ini sudah terhubung ke akun Ressist lain."
+	case http.StatusTooManyRequests:
+		return "⏳ Terlalu banyak percobaan. Coba lagi sekitar 10 menit lagi."
+	}
+	log.Printf("verify failed: %v", err)
+	return serverTrouble
 }
 
-func (b *Bot) handleListRange(msg *tgbotapi.Message, title string, from, to time.Time) {
-	// legacy range — map to filter via direct send at page 0 without extra fetch cycle
-	user, err := b.resolveUser(msg.Chat.ID)
-	if err != nil {
-		b.reply(msg.Chat.ID, "❌ Akun Telegram ini belum terhubung. Kirim kode verifikasi dari Dashboard dulu ya.")
-		return
+const (
+	notLinked     = "❌ Akun Telegram ini belum terhubung. Kirim kode verifikasi dari Dashboard dulu ya."
+	serverTrouble = "⚠️ Server sedang bermasalah. Coba lagi nanti."
+)
+
+// lookupFailure separates "not linked" from an API outage: telling a linked
+// user to verify again only sends them in circles.
+func lookupFailure(err error) string {
+	if client.StatusOf(err) == http.StatusNotFound {
+		return notLinked
 	}
-	items, err := b.client.GetAssignments(user.ID)
-	if err != nil {
-		log.Printf("GetAssignments failed: %v", err)
-		b.reply(msg.Chat.ID, "⚠️ Gagal mengambil tugas. Coba lagi nanti.")
-		return
-	}
-	filtered := filterDue(items, from, to)
-	b.sendAssignmentsPaged(msg.Chat.ID, title, filtered, 0, "custom", 0)
+	log.Printf("resolve user failed: %v", err)
+	return serverTrouble
 }
 
 func (b *Bot) handleListFiltered(msg *tgbotapi.Message, filter string, page int, messageID int) {
 	user, err := b.resolveUser(msg.Chat.ID)
 	if err != nil {
-		b.reply(msg.Chat.ID, "❌ Akun Telegram ini belum terhubung. Kirim kode verifikasi dari Dashboard dulu ya.")
+		b.reply(msg.Chat.ID, lookupFailure(err))
 		return
 	}
 	items, err := b.client.GetAssignments(user.ID)
@@ -235,13 +248,9 @@ func applyFilter(items []client.Assignment, filter string) []client.Assignment {
 	}
 }
 
-func (b *Bot) sendAssignments(chatID int64, title string, items []client.Assignment) {
-	b.sendAssignmentsPaged(chatID, title, items, 0, "all", 0)
-}
-
 func (b *Bot) sendAssignmentsPaged(chatID int64, title string, items []client.Assignment, page int, filter string, messageID int) {
 	if len(items) == 0 {
-		text := formatAssignmentListPaged(title, items, 0)
+		text := formatAssignmentListPaged(title, items, 0, time.Now())
 		if messageID != 0 {
 			b.editMessage(chatID, messageID, text, nil)
 		} else {
@@ -257,18 +266,18 @@ func (b *Bot) sendAssignmentsPaged(chatID int64, title string, items []client.As
 	if page >= pages {
 		page = pages - 1
 	}
-	text := formatAssignmentListPaged(title, items, page)
+	text := formatAssignmentListPaged(title, items, page, time.Now())
 	markup := buildAssignmentsKeyboard(items, page, pages, filter)
 	if messageID != 0 {
 		b.editMessage(chatID, messageID, text, markup)
 		return
 	}
 	msg := tgbotapi.NewMessage(chatID, text)
-	msg.ParseMode = "Markdown"
+	msg.ParseMode = tgbotapi.ModeMarkdown
 	if markup != nil {
 		msg.ReplyMarkup = markup
 	}
-	if _, err := b.api.Send(msg); err != nil {
+	if err := b.deliver(msg); err != nil {
 		log.Printf("send to %d failed: %v", chatID, err)
 	}
 }
@@ -318,9 +327,9 @@ func buildAssignmentsKeyboard(items []client.Assignment, page, pages int, filter
 			))
 		}
 		// URL row if available
-		if a.URL != nil && strings.TrimSpace(*a.URL) != "" {
+		if link := webLink(a); link != "" {
 			rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-				tgbotapi.NewInlineKeyboardButtonURL(fmt.Sprintf("🔗 Buka %d", globalIdx+1), strings.TrimSpace(*a.URL)),
+				tgbotapi.NewInlineKeyboardButtonURL(fmt.Sprintf("🔗 Buka %d", globalIdx+1), link),
 			))
 		}
 	}
@@ -348,16 +357,16 @@ func buildAssignmentsKeyboard(items []client.Assignment, page, pages int, filter
 
 func (b *Bot) editMessage(chatID int64, messageID int, text string, markup *tgbotapi.InlineKeyboardMarkup) {
 	edit := tgbotapi.NewEditMessageText(chatID, messageID, text)
-	edit.ParseMode = "Markdown"
+	edit.ParseMode = tgbotapi.ModeMarkdown
 	if markup != nil {
 		edit.ReplyMarkup = markup
 	}
-	if _, err := b.api.Send(edit); err != nil {
+	if err := b.deliver(edit); err != nil {
 		// fallback to edit markup separately or send new message if text unchanged
 		if strings.Contains(err.Error(), "message is not modified") {
 			if markup != nil {
 				em := tgbotapi.NewEditMessageReplyMarkup(chatID, messageID, *markup)
-				if _, err2 := b.api.Send(em); err2 != nil {
+				if err2 := b.deliver(em); err2 != nil {
 					log.Printf("edit markup to %d failed: %v", chatID, err2)
 				}
 			}
@@ -366,11 +375,11 @@ func (b *Bot) editMessage(chatID int64, messageID int, text string, markup *tgbo
 		log.Printf("edit to %d failed: %v", chatID, err)
 		// fallback: send new message
 		msg := tgbotapi.NewMessage(chatID, text)
-		msg.ParseMode = "Markdown"
+		msg.ParseMode = tgbotapi.ModeMarkdown
 		if markup != nil {
 			msg.ReplyMarkup = markup
 		}
-		if _, err2 := b.api.Send(msg); err2 != nil {
+		if err2 := b.deliver(msg); err2 != nil {
 			log.Printf("fallback send to %d failed: %v", chatID, err2)
 		}
 	}
@@ -379,12 +388,13 @@ func (b *Bot) editMessage(chatID int64, messageID int, text string, markup *tgbo
 func (b *Bot) sendDetail(chatID int64, messageID int, assignmentID string) {
 	user, err := b.resolveUser(chatID)
 	if err != nil {
-		b.answerCallbackForDetail(chatID, messageID, "Belum terhubung.")
+		b.editMessage(chatID, messageID, lookupFailure(err), nil)
 		return
 	}
 	items, err := b.client.GetAssignments(user.ID)
 	if err != nil {
-		b.answerCallbackForDetail(chatID, messageID, "Gagal ambil tugas.")
+		log.Printf("GetAssignments for detail failed: %v", err)
+		b.reply(chatID, serverTrouble)
 		return
 	}
 	var target *client.Assignment
@@ -396,19 +406,19 @@ func (b *Bot) sendDetail(chatID int64, messageID int, assignmentID string) {
 		}
 	}
 	if target == nil {
-		b.answerCallbackForDetail(chatID, messageID, "Tugas tidak ditemukan.")
+		b.reply(chatID, "Tugas tidak ditemukan. Mungkin sudah dihapus atau tersembunyi oleh filter. Ketik `/tugas` untuk daftar terbaru.")
 		return
 	}
-	text := formatDetail(*target)
+	text := formatDetail(*target, time.Now())
 	var rows [][]tgbotapi.InlineKeyboardButton
 	if !target.Completed && !isClassroom(*target) {
 		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("✅ Tandai Selesai", "done:"+target.ID),
 		))
 	}
-	if target.URL != nil && strings.TrimSpace(*target.URL) != "" {
+	if link := webLink(*target); link != "" {
 		rows = append(rows, tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonURL("🔗 Buka di Moodle/Classroom", strings.TrimSpace(*target.URL)),
+			tgbotapi.NewInlineKeyboardButtonURL("🔗 Buka di Moodle/Classroom", link),
 		))
 	}
 	rows = append(rows, tgbotapi.NewInlineKeyboardRow(
@@ -419,19 +429,12 @@ func (b *Bot) sendDetail(chatID int64, messageID int, assignmentID string) {
 		b.editMessage(chatID, messageID, text, &markup)
 	} else {
 		msg := tgbotapi.NewMessage(chatID, text)
-		msg.ParseMode = "Markdown"
+		msg.ParseMode = tgbotapi.ModeMarkdown
 		msg.ReplyMarkup = markup
-		if _, err := b.api.Send(msg); err != nil {
+		if err := b.deliver(msg); err != nil {
 			log.Printf("send detail to %d failed: %v", chatID, err)
 		}
 	}
-}
-
-func (b *Bot) answerCallbackForDetail(chatID int64, messageID int, text string) {
-	// best effort callback answer is handled by caller; here just send message if needed
-	_ = messageID
-	_ = chatID
-	_ = text
 }
 
 func (b *Bot) handleComplete(msg *tgbotapi.Message, arg string) {
@@ -441,11 +444,19 @@ func (b *Bot) handleComplete(msg *tgbotapi.Message, arg string) {
 	}
 	user, err := b.resolveUser(msg.Chat.ID)
 	if err != nil {
-		b.reply(msg.Chat.ID, "❌ Akun Telegram ini belum terhubung.")
+		b.reply(msg.Chat.ID, lookupFailure(err))
 		return
 	}
 	if err := b.client.CompleteAssignment(user.ID, arg); err != nil {
-		b.reply(msg.Chat.ID, "❌ Gagal menandai selesai. Pastikan id benar (lihat `/tugas`).")
+		switch client.StatusOf(err) {
+		case http.StatusNotFound:
+			b.reply(msg.Chat.ID, "❌ Tugas tidak ditemukan. Pastikan id benar (lihat `/tugas`).")
+		case http.StatusBadRequest:
+			b.reply(msg.Chat.ID, "🔒 Tugas Classroom tidak bisa ditandai di sini; statusnya mengikuti Google Classroom.")
+		default:
+			log.Printf("CompleteAssignment failed: %v", err)
+			b.reply(msg.Chat.ID, serverTrouble)
+		}
 		return
 	}
 	b.reply(msg.Chat.ID, "✅ Tugas ditandai selesai. Mantap! 💪")
@@ -454,7 +465,7 @@ func (b *Bot) handleComplete(msg *tgbotapi.Message, arg string) {
 func (b *Bot) handleStatus(msg *tgbotapi.Message) {
 	user, err := b.resolveUser(msg.Chat.ID)
 	if err != nil {
-		b.reply(msg.Chat.ID, "❌ Belum terhubung. Kirim kode verifikasi dari Dashboard.")
+		b.reply(msg.Chat.ID, lookupFailure(err))
 		return
 	}
 	full, err := b.client.GetUser(user.ID)
@@ -468,8 +479,8 @@ func (b *Bot) handleStatus(msg *tgbotapi.Message) {
 	}
 	b.reply(msg.Chat.ID, fmt.Sprintf(
 		"👤 *Status Akun*\n\nNama: %s\nTelegram: %s\nMorning briefing: %v\nReminder hours: %s\nMuted courses: %s\nClass code: %s",
-		escape(full.Name), boolID(full.TelegramEnabled), full.MorningBriefing,
-		escape(emptyDefault(full.ReminderHours, "[24,12,6,1]")), escape(emptyDefault(full.MutedCourses, "[]")), escape(classCode),
+		markdown.Escape(full.Name), boolID(full.TelegramEnabled), full.MorningBriefing,
+		markdown.Escape(emptyDefault(full.ReminderHours, "[24,12,6,1]")), markdown.Escape(emptyDefault(full.MutedCourses, "[]")), markdown.Escape(classCode),
 	))
 }
 
@@ -480,7 +491,7 @@ func (b *Bot) handleCallback(q *tgbotapi.CallbackQuery) {
 	if q.Message != nil {
 		chatID = q.Message.Chat.ID
 		messageID = q.Message.MessageID
-	} else if q.From != nil {
+	} else {
 		b.answerCallback(q.ID, "Tidak bisa resolve chat.")
 		return
 	}
@@ -538,7 +549,7 @@ func (b *Bot) handleCallback(q *tgbotapi.CallbackQuery) {
 		assignmentID := strings.TrimPrefix(data, "done:")
 		user, err := b.resolveUser(chatID)
 		if err != nil {
-			b.answerCallback(q.ID, "Belum terhubung.")
+			b.answerCallback(q.ID, lookupFailure(err))
 			return
 		}
 		// guard Classroom read-only: check source via fetching assignments
@@ -590,12 +601,9 @@ func (b *Bot) handleCallback(q *tgbotapi.CallbackQuery) {
 			}
 		}
 		if !refreshed {
-			if _, err := b.api.Send(tgbotapi.NewMessage(chatID, "✅ Tugas ditandai selesai. Mantap! 💪\nKetik /tugas untuk lihat sisa tugas.")); err != nil {
+			if err := b.deliver(tgbotapi.NewMessage(chatID, "✅ Tugas ditandai selesai. Mantap! 💪\nKetik /tugas untuk lihat sisa tugas.")); err != nil {
 				log.Printf("send to %d failed: %v", chatID, err)
 			}
-		} else {
-			// also send ephemeral confirmation via answer already, plus maybe a small toast message
-			// we already refreshed list, optionally send a tiny follow-up that auto-deletes? skip for now
 		}
 		return
 	}
@@ -604,7 +612,7 @@ func (b *Bot) handleCallback(q *tgbotapi.CallbackQuery) {
 func (b *Bot) refreshList(chatID int64, messageID int, filter string, page int) {
 	user, err := b.resolveUser(chatID)
 	if err != nil {
-		b.editMessage(chatID, messageID, "❌ Belum terhubung. Kirim kode verifikasi dari Dashboard.", nil)
+		b.editMessage(chatID, messageID, lookupFailure(err), nil)
 		return
 	}
 	items, err := b.client.GetAssignments(user.ID)
@@ -620,12 +628,14 @@ func (b *Bot) refreshList(chatID int64, messageID int, filter string, page int) 
 func (b *Bot) answerCallback(id, text string) {
 	cb := tgbotapi.NewCallback(id, text)
 	if _, err := b.api.Request(cb); err != nil {
-		log.Printf("callback answer failed: %v", err)
+		log.Printf("callback answer failed: %v", redact(err, b.cfg.TelegramBotToken))
 	}
 }
 
 func endOfNextDay(now time.Time) time.Time {
-	return time.Date(now.Year(), now.Month(), now.Day()+1, 23, 59, 59, 0, now.Location())
+	// Containers run in UTC; "tomorrow" is the user's.
+	now = now.In(wib)
+	return time.Date(now.Year(), now.Month(), now.Day()+1, 23, 59, 59, 0, wib)
 }
 
 func boolID(v bool) string {
@@ -640,12 +650,4 @@ func emptyDefault(s, def string) string {
 		return def
 	}
 	return s
-}
-
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }

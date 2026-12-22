@@ -10,7 +10,6 @@ Tanggung jawab: enumerate daftar matkul unik dari `events`, terfilter oleh `cour
 |------|-------|
 | `module.go` | `type Module{*Handler}` + `New(db)` |
 | `handler.go` | `GetAllCourses` — dedup, filter keyword, sort |
-| `routes.go` | Mount `GET /v1/courses` (APIKeyOrJWT) |
 
 ## Route
 

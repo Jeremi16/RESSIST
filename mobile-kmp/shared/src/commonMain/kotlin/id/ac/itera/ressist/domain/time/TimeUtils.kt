@@ -20,11 +20,17 @@ fun isStale(lastSyncedAt: Instant?, now: Instant = Clock.System.now()): Boolean 
     return (now - lastSyncedAt) > STALE_AFTER_HOURS.hours
 }
 
-/** Backend stores reminder_hours as a string, e.g. "[24,12]". */
+/** Default backend untuk pengguna yang belum mengatur jam pengingat. */
+private val DEFAULT_REMINDER_HOURS = listOf(24, 12, 6, 1)
+
+/**
+ * Backend stores reminder_hours as a string, e.g. "[24,12]". "[]" berarti
+ * pengguna mematikan pengingat, jadi tidak boleh diganti default.
+ */
 fun parseReminderHours(raw: String?): List<Int> {
-    if (raw.isNullOrBlank()) return listOf(24, 12)
-    val hours = Regex("\\d+").findAll(raw).map { it.value.toInt() }.toList()
-    return hours.ifEmpty { listOf(24, 12) }
+    if (raw?.filterNot { it.isWhitespace() } == "[]") return emptyList()
+    return Regex("\\d+").findAll(raw.orEmpty()).mapNotNull { it.value.toIntOrNull() }.toList()
+        .ifEmpty { DEFAULT_REMINDER_HOURS }
 }
 
 fun encodeReminderHours(hours: List<Int>): String = "[${hours.joinToString(",")}]"

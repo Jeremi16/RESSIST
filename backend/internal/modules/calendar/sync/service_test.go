@@ -33,14 +33,6 @@ func TestStaleMarkersSkipWhenNoKeys(t *testing.T) {
 	}
 }
 
-// TestDeleteStaleAssignmentsSkipsWhenNoKeys covers the compatibility wrapper.
-func TestDeleteStaleAssignmentsSkipsWhenNoKeys(t *testing.T) {
-	svc := &SyncService{}
-	if err := svc.deleteStaleAssignments(nil, "user-1", "google_classroom", nil, time.Now()); err != nil {
-		t.Fatalf("deleteStaleAssignments with empty keys returned error: %v", err)
-	}
-}
-
 // TestBuildAssignmentsByKeyDedupes ensures a repeated sync key collapses to one
 // entry, so the keys slice stays consistent with the map.
 func TestBuildAssignmentsByKeyDedupes(t *testing.T) {

@@ -11,8 +11,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-const botContextKey = "bot_service"
-
 // RequireBotService allows only the standalone ressist-bot service.
 // Client must send X-Bot-Token: <BOT_SERVICE_TOKEN>.
 func RequireBotService(botToken string) gin.HandlerFunc {
@@ -26,7 +24,6 @@ func RequireBotService(botToken string) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid bot token"})
 			return
 		}
-		c.Set(botContextKey, true)
 		// If the bot impersonates a user, expose it as claims so existing
 		// AuthenticatedUserID(c) keeps working without handler changes.
 		if actAs := strings.TrimSpace(c.GetHeader("X-Act-As-User")); actAs != "" {
@@ -34,16 +31,6 @@ func RequireBotService(botToken string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
-}
-
-// IsBotService reports whether the request was authenticated via RequireBotService.
-func IsBotService(c *gin.Context) bool {
-	v, ok := c.Get(botContextKey)
-	if !ok {
-		return false
-	}
-	b, _ := v.(bool)
-	return b
 }
 
 // BotOrAPIKeyOrJWT accepts (in order):
@@ -55,7 +42,6 @@ func BotOrAPIKeyOrJWT(parser TokenParser, validator ApiKeyValidator, botToken st
 	return func(c *gin.Context) {
 		if strings.TrimSpace(botToken) != "" {
 			if got := strings.TrimSpace(c.GetHeader("X-Bot-Token")); botTokenMatches(got, botToken) {
-				c.Set(botContextKey, true)
 				if actAs := strings.TrimSpace(c.GetHeader("X-Act-As-User")); actAs != "" {
 					setBotActAs(c, actAs)
 					c.Next()
@@ -76,7 +62,6 @@ func BotOrAccessToken(parser TokenParser, botToken string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if strings.TrimSpace(botToken) != "" {
 			if got := strings.TrimSpace(c.GetHeader("X-Bot-Token")); botTokenMatches(got, botToken) {
-				c.Set(botContextKey, true)
 				if actAs := strings.TrimSpace(c.GetHeader("X-Act-As-User")); actAs != "" {
 					setBotActAs(c, actAs)
 					c.Next()

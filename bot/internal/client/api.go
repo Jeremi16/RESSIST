@@ -3,10 +3,12 @@ package client
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -55,7 +57,7 @@ func (c *Client) do(method, path string, actAsUser string, body interface{}, out
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("api %s %s: status %d: %s", method, path, resp.StatusCode, truncate(string(data), 300))
+		return &APIError{Status: resp.StatusCode, Message: fmt.Sprintf("api %s %s: status %d: %s", method, path, resp.StatusCode, truncate(string(data), 300))}
 	}
 	if out == nil {
 		return nil
@@ -66,11 +68,28 @@ func (c *Client) do(method, path string, actAsUser string, body interface{}, out
 	return nil
 }
 
+// APIError is a reply outside the 2xx range.
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string { return e.Message }
+
+// StatusOf returns the HTTP status behind err, or 0 when there was no reply.
+func StatusOf(err error) int {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status
+	}
+	return 0
+}
+
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	return strings.ToValidUTF8(s[:n], "") + "..."
 }
 
 // ---------------------------------------------------------------------------
@@ -96,16 +115,21 @@ type BotUser struct {
 }
 
 type Assignment struct {
-	ID         string     `json:"id"`
-	Title      string     `json:"title"`
-	FullTitle  string     `json:"full_title"`
-	Course     *string    `json:"course"`
-	ClassCode  *string    `json:"class_code"`
-	Deadline   time.Time  `json:"deadline"`
-	Completed  bool       `json:"completed"`
-	Status     string     `json:"status"`
-	Source     string     `json:"source"`
-	URL        *string    `json:"url"`
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	FullTitle string    `json:"full_title"`
+	Course    *string   `json:"course"`
+	ClassCode *string   `json:"class_code"`
+	Deadline  time.Time `json:"deadline"`
+	Completed bool      `json:"completed"`
+	Status    string    `json:"status"`
+	Source    string    `json:"source"`
+	URL       *string   `json:"url"`
+}
+
+// Open reports whether the task still has to be done.
+func (a Assignment) Open() bool {
+	return !a.Completed && a.Status != "completed" && a.Status != "missed"
 }
 
 type DueAssignment struct {
@@ -119,15 +143,12 @@ type DueAssignment struct {
 	ChatID        *string   `json:"telegram_chat_id"`
 	UserName      string    `json:"user_name"`
 	Completed     bool      `json:"completed"`
-	MutedCourses         string  `json:"muted_courses"`
-	UserClassCode        *string `json:"user_class_code"`
-	CourseKeywordFilters string  `json:"course_keyword_filters"`
-	ReminderHours        string  `json:"reminder_hours"`
+	ReminderHours string    `json:"reminder_hours"`
 }
 
 type BriefingCandidate struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
 	TelegramChat *string `json:"telegram_chat_id"`
 }
 
