@@ -40,7 +40,7 @@ private fun mockJson(body: String, status: HttpStatusCode = HttpStatusCode.OK) =
     MockEngine { respond(body, status, headersOf(HttpHeaders.ContentType, "application/json")) }
 
 private const val TOKENS = """{"access_token":"access-1","token_type":"Bearer",
-  "expires_at":"2026-09-17T15:00:00Z","refresh_token":"refresh-1",
+  "expires_at":"2099-01-01T00:00:00Z","refresh_token":"refresh-1",
   "user":{"id":"u-1","email":"mhs@student.itera.ac.id","name":"Mhs"}}"""
 
 private const val ASSIGNMENTS = """[{"id":"a-1","title":"Tugas 1",
