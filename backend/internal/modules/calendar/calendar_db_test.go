@@ -198,6 +198,36 @@ func TestPartialClassroomSyncDoesNotTouchMissingTasks(t *testing.T) {
 	}
 }
 
+// One denied course must not turn a sync without upcoming work into a failure:
+// it would back off and show an error for as long as the course exists.
+func TestPartialClassroomSyncWithoutUpcomingWorkSucceeds(t *testing.T) {
+	db, h := setup(t, down, func(r *http.Request) (int, string) {
+		switch {
+		case r.URL.Path == "/v1/courses":
+			return 200, `{"courses":[{"id":"ok","name":"OK"},{"id":"bad","name":"Bad"}]}`
+		case strings.Contains(r.URL.Path, "/courses/bad/"):
+			return 403, "denied"
+		}
+		return 200, `{}`
+	})
+	user := testdb.User(t, db, func(u *models.User) {
+		u.GoogleClassroomEnabled, u.GoogleAccessToken = true, ptr("t")
+		u.GoogleSyncError, u.GoogleSyncFailures = models.SyncErrorFetch, 3
+	})
+	db.Create(&models.Event{ID: "bad", UserID: user.ID, SyncKey: "google_classroom:old", Title: "Lama", Source: "google_classroom", Deadline: time.Now().Add(24 * time.Hour)})
+
+	info, _, ok, failed := h.svc.SyncProviders(context.Background(), user, []string{"google_classroom"})
+	if ok != 1 || failed != 0 || !info[0].Partial || fmt.Sprint(info[0].FailedCourses) != "[bad]" {
+		t.Fatalf("info=%+v ok=%d failed=%d", info, ok, failed)
+	}
+	if u := testdb.Reload[models.User](t, db, user.ID); u.GoogleSyncError != "" || u.GoogleSyncFailures != 0 || u.GoogleLastSyncedAt == nil {
+		t.Errorf("outcome = %q %d %v", u.GoogleSyncError, u.GoogleSyncFailures, u.GoogleLastSyncedAt)
+	}
+	if e := testdb.Reload[models.Event](t, db, "bad"); e.Status != "pending" {
+		t.Errorf("task of the failed course became %s", e.Status)
+	}
+}
+
 func TestRawAndTestPreview(t *testing.T) {
 	status := 200
 	db, h := setup(t, func(*http.Request) (int, string) { return status, icsFeed([3]string{"T", "C", stamp(time.Hour)}) }, down)

@@ -164,6 +164,18 @@ func TestPartialAndTotalFailure(t *testing.T) {
 		t.Fatalf("total failure must be a plain error, got records=%v err=%v", records, err)
 	}
 
+	// Courses that were read but have nothing upcoming are still a success.
+	quiet := clientWith(func(r *http.Request) (int, string) {
+		if strings.Contains(r.URL.Path, "/courses/bad/") {
+			return 403, "denied"
+		}
+		return 200, `{}`
+	})
+	records, stats, err := quiet.FetchAssignmentsFromCoursesWithStats(ctx, "tok", []GoogleCourse{{ID: "ok"}, {ID: "bad"}})
+	if !errors.As(err, &partial) || len(records) != 0 || stats.SucceededCourses != 1 {
+		t.Fatalf("records=%v stats=%+v err=%v", records, stats, err)
+	}
+
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, _, err := c.FetchAssignmentsFromCoursesWithStats(cancelled, "tok", make([]GoogleCourse, 20)); err != nil {

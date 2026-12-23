@@ -199,7 +199,7 @@ func (c *Client) FetchGoogleClassroomAssignmentsWithStats(ctx context.Context, u
 // FetchAssignmentsFromCourses fetches assignments from all courses concurrently.
 // On partial success it returns the successful subset plus *PartialFetchError
 // (callers that ignore the subset keep the old strict-abort behaviour).
-// On full failure (zero kept + at least one course failed) it returns nil + error.
+// When no course could be read it returns nil + error.
 func (c *Client) FetchAssignmentsFromCourses(ctx context.Context, accessToken string, courses []GoogleCourse) ([]AssignmentRecord, error) {
 	records, _, err := c.FetchAssignmentsFromCoursesWithStats(ctx, accessToken, courses)
 	return records, err
@@ -332,7 +332,9 @@ func (c *Client) FetchAssignmentsFromCoursesWithStats(ctx context.Context, acces
 			stats.SkippedNoDeadline, stats.SkippedPast, stats.SkippedFarFuture)
 	}
 
-	if len(assignments) == 0 && stats.FailedCourses > 0 {
+	// Nothing upcoming in the courses that were read is a valid result, not a
+	// failure. A sync that ran out of time with nothing to show is retried.
+	if stats.FailedCourses > 0 && (stats.SucceededCourses == 0 || len(assignments) == 0 && ctx.Err() != nil) {
 		return nil, stats, fmt.Errorf("google classroom fetch failed for %d course(s): %v", stats.FailedCourses, stats.FailedCourseIDs)
 	}
 	if stats.FailedCourses > 0 {
