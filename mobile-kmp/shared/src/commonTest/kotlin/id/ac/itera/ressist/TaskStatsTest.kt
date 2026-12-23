@@ -2,7 +2,7 @@ package id.ac.itera.ressist
 
 import id.ac.itera.ressist.domain.model.Assignment
 import id.ac.itera.ressist.domain.model.toTaskStats
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.days

@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import id.ac.itera.ressist.data.OfflineCache
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import org.koin.compose.koinInject
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,7 +23,7 @@ fun OfflineBanner(cache: OfflineCache = koinInject()) {
     val since by cache.offlineSince.collectAsState()
     val at = since ?: return
     val t = at.toLocalDateTime(TimeZone.currentSystemDefault())
-    val stamp = "%02d/%02d %02d:%02d".format(t.dayOfMonth, t.monthNumber, t.hour, t.minute)
+    val stamp = "%02d/%02d %02d:%02d".format(t.day, t.month.number, t.hour, t.minute)
     Text(
         text = "Offline — menampilkan data tersimpan ($stamp)",
         style = MaterialTheme.typography.labelMedium,

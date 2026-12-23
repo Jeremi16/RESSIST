@@ -88,7 +88,7 @@ class CalendarCourseTest {
         assertTrue(user.isConnected)
         assertFalse(id.ac.itera.ressist.domain.time.isStale(
             user.lmsLastSyncedAt,
-            kotlinx.datetime.Instant.parse("2026-09-17T10:00:00Z"),
+            kotlin.time.Instant.parse("2026-09-17T10:00:00Z"),
         ))
     }
 

@@ -40,8 +40,8 @@ import id.ac.itera.ressist.ui.common.RessistIcons
 import id.ac.itera.ressist.ui.common.SecondaryPillButton
 import id.ac.itera.ressist.ui.common.StatusPill
 import id.ac.itera.ressist.ui.common.formatId
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
 import org.koin.androidx.compose.koinViewModel
 import id.ac.itera.ressist.ui.common.screenPadding
 import id.ac.itera.ressist.ui.common.RessistSnackbar

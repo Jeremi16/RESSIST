@@ -30,8 +30,8 @@ import id.ac.itera.ressist.MainActivity
 import id.ac.itera.ressist.data.repository.AssignmentRepository
 import id.ac.itera.ressist.domain.model.Assignment
 import id.ac.itera.ressist.reminders.formatCountdown
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 

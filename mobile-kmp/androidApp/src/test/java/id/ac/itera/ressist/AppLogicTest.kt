@@ -6,7 +6,7 @@ import id.ac.itera.ressist.ui.common.formatShortId
 import id.ac.itera.ressist.ui.common.greetingId
 import id.ac.itera.ressist.ui.common.shortRemaining
 import id.ac.itera.ressist.ui.kelas.parseSelectedClassCodes
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals

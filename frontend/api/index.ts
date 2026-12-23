@@ -1,10 +1,13 @@
 // Vercel Functions entry: /api/* -> Hono BFF (Node runtime).
 // vercel.json rewrite { source: "/api/(.*)", destination: "/api" }.
 // Jangan import API Bun.* di sini — Vercel Functions jalan di Node.
-import type { VercelRequest, VercelResponse } from "@vercel/node";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { app } from "../server/app";
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+// `body` sudah di-parse oleh helper Vercel.
+type VercelRequest = IncomingMessage & { body?: unknown };
+
+export default async function handler(req: VercelRequest, res: ServerResponse) {
   const host = (req.headers.host as string) || "localhost";
   const proto =
     (req.headers["x-forwarded-proto"] as string) || "https";

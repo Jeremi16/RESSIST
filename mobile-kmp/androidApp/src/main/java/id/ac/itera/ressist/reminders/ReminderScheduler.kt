@@ -10,8 +10,8 @@ import id.ac.itera.ressist.data.repository.UserRepository
 import id.ac.itera.ressist.domain.model.TaskBuckets
 import id.ac.itera.ressist.domain.time.reminderInstants
 import org.json.JSONObject
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.time.Duration.Companion.hours

@@ -10,9 +10,9 @@ Monorepo 4 service yang bisa di-deploy terpisah + tooling ops:
 
 | Service | Stack | Lokasi | Deploy target |
 |---------|-------|--------|---------------|
-| **frontend** | Vite 6 + React 19 + Hono BFF + Bun | `frontend/` | Vercel |
-| **backend (api)** | Go 1.25 + Gin + GORM + Postgres 16 | `backend/` | Homeserver/Coolify `https://ressist-api.jsx.qzz.io` |
-| **bot** | Go 1.25 + tgbotapi + cron | `bot/` | Homeserver (single replica, long-polling) |
+| **frontend** | Vite 8 + React 19 + Hono BFF + Bun | `frontend/` | Vercel |
+| **backend (api)** | Go 1.27 + Gin + GORM + Postgres 16 | `backend/` | Homeserver/Coolify `https://ressist-api.jsx.qzz.io` |
+| **bot** | Go 1.27 + tgbotapi + cron | `bot/` | Homeserver (single replica, long-polling) |
 | **mobile-kmp** | Kotlin Multiplatform + Jetpack Compose | `mobile-kmp/` | Sideload APK via GitHub Release (saat ini v0.3.2) |
 
 Link cepat: [Download App](frontend/app/app/) · [Changelog](frontend/app/change-log/) · [API docs](backend/API_DOCUMENTATION.md) · [Mobile](mobile-kmp/README.md) · [Backup](ops/backup/README.md)

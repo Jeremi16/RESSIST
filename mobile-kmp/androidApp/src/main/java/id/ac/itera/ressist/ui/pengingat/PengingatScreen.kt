@@ -71,6 +71,7 @@ import id.ac.itera.ressist.ui.common.RessistGreen
 import id.ac.itera.ressist.ui.common.RessistRed
 import id.ac.itera.ressist.ui.common.formatId
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
@@ -170,7 +171,7 @@ fun PengingatScreen(
             ) {
                 val grouped = state.items.groupBy {
                     val dt = it.fireAt.toLocalDateTime(TimeZone.currentSystemDefault())
-                    LocalDate.of(dt.year, dt.monthNumber, dt.dayOfMonth)
+                    LocalDate.of(dt.year, dt.month.number, dt.day)
                 }.toSortedMap()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),

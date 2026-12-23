@@ -5,7 +5,7 @@ import id.ac.itera.ressist.api.SessionExpiredException
 import id.ac.itera.ressist.data.InMemoryJsonCache
 import id.ac.itera.ressist.data.OfflineCache
 import kotlinx.coroutines.test.runTest
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlin.test.Test

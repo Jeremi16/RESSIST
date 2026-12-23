@@ -44,7 +44,7 @@ import id.ac.itera.ressist.ui.common.formatShortId
 import id.ac.itera.ressist.ui.common.glass
 import id.ac.itera.ressist.ui.common.shortRemaining
 import java.time.YearMonth
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 
 /** Kalender bulanan + daftar deadline bulan yang dipilih (hanya pending yang tampil). */
 @Composable

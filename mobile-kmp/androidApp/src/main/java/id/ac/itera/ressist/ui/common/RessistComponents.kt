@@ -71,9 +71,10 @@ import id.ac.itera.ressist.domain.model.CalendarEvent
 import id.ac.itera.ressist.domain.time.formatTimeRemainingId
 import id.ac.itera.ressist.ui.theme.NightInk
 import id.ac.itera.ressist.ui.theme.RessistTheme
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import java.time.LocalDate
 import java.time.YearMonth
@@ -668,7 +669,7 @@ data class CalItem(val id: String, val title: String, val date: LocalDate)
 private fun Instant.toLocalDateOrNull(): LocalDate? = runCatching {
     if (this == Instant.DISTANT_FUTURE || this == Instant.DISTANT_PAST) return null
     val dt = toLocalDateTime(TimeZone.currentSystemDefault())
-    LocalDate.of(dt.year, dt.monthNumber, dt.dayOfMonth)
+    LocalDate.of(dt.year, dt.month.number, dt.day)
 }.getOrNull()
 
 fun Assignment.toCalItem(): CalItem? {
