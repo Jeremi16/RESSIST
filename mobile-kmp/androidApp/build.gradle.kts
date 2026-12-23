@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
@@ -11,7 +10,7 @@ android {
     // Konsekuensi: pemilik KMP 0.2.3/code 5 lama (bila masih ada) wajib
     // uninstall manual karena Android menolak code yang sama/turun.
     namespace = "id.ac.itera.ressist"
-    compileSdk = 35
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "id.ac.itera.ressist"
@@ -83,14 +82,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-        }
-    }
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -117,7 +117,7 @@ dependencies {
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
-    testImplementation(kotlin("test"))
+    testImplementation(kotlin("test-junit"))
     testImplementation(libs.junit)
 }
 
@@ -125,7 +125,7 @@ dependencies {
 // <repo>/logo.png -> drawable/logo_mark.png + drawable/ic_launcher_foreground.png.
 // Skip lembut (isIgnoreExitValue) bila python/Pillow tidak ada: drawable
 // yang sudah ter-commit tetap dipakai, build tidak gagal.
-val syncLogo by tasks.registering(Exec::class) {
+val syncLogo = tasks.register<Exec>("syncLogo") {
     description = "Sync logo.png root -> drawable (lihat ops/sync-logo.py)."
     workingDir = rootProject.projectDir
     // Windows: python.org installer hanya menyediakan `python`; Unix: `python3`.

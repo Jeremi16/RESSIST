@@ -10,8 +10,8 @@ import id.ac.itera.ressist.domain.model.Assignment
 import id.ac.itera.ressist.domain.model.TaskBuckets
 import id.ac.itera.ressist.domain.model.bucketize
 import id.ac.itera.ressist.domain.time.parseInstantOrNull
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.serialization.builtins.ListSerializer
 
 class AssignmentRepository(

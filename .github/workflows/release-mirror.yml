@@ -26,10 +26,10 @@ jobs:
         working-directory: mobile-kmp
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -38,15 +38,15 @@ jobs:
         # android-actions/setup-android@v3 rusak: ia menjalankan
         # `sdkmanager tools` (paket lawas yang sudah dihapus Google) dan
         # selalu gagal di runner terbaru. ubuntu-latest sudah preinstall
-        # SDK — cukup export path + terima lisensi + install platform 35.
+        # SDK — cukup export path + terima lisensi + install platform 37.1.
         run: |
           echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
           echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
           yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
-          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Create local.properties (CI defaults)
         # GOOGLE_WEB_CLIENT_ID publik (sama seperti di web bundle) — aman di-hardcode.
@@ -87,7 +87,7 @@ jobs:
           echo "APK_CODE=$CODE" >> "$GITHUB_ENV"
 
       - name: Mirror to RESSIST-MOBILE
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           repository: Jeremi16/RESSIST-MOBILE
           token: ${{ secrets.RELEASE_MIRROR_TOKEN }}
@@ -109,7 +109,7 @@ jobs:
         # Sekadar arsip (repo ini akan di-private); yang kanonis tetap
         # RESSIST-MOBILE di atas. Dijalankan sesudahnya agar kegagalan di
         # sini tidak menghalangi rilis kanonis.
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ github.ref_name }}

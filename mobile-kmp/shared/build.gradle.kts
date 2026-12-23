@@ -1,7 +1,7 @@
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.android.library)
+    alias(libs.plugins.android.kmp.library)
 }
 
 kotlin {
@@ -10,10 +10,14 @@ kotlin {
     // iosX64()
     // iosArm64()
     // iosSimulatorArm64()
-    androidTarget {
+    android {
+        namespace = "id.ac.itera.ressist.shared"
+        compileSdk { version = release(37) { minorApiLevel = 1 } }
+        minSdk = 26
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
+        withHostTest {}
     }
 
     sourceSets {
@@ -37,18 +41,5 @@ kotlin {
             implementation(libs.ktor.client.mock)
             implementation(libs.kotlinx.coroutines.test)
         }
-    }
-}
-
-android {
-    namespace = "id.ac.itera.ressist.shared"
-    compileSdk = 35
-
-    defaultConfig {
-        minSdk = 26
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
     }
 }

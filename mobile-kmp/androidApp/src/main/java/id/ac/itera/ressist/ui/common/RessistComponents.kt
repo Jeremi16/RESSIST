@@ -54,8 +54,9 @@ import androidx.compose.ui.unit.sp
 import id.ac.itera.ressist.domain.model.Assignment
 import id.ac.itera.ressist.domain.model.CalendarEvent
 import id.ac.itera.ressist.domain.time.formatTimeRemainingId
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlinx.datetime.number
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import java.time.LocalDate
@@ -519,7 +520,7 @@ data class CalItem(val id: String, val title: String, val date: LocalDate)
 private fun Instant.toLocalDateOrNull(): LocalDate? = runCatching {
     if (this == Instant.DISTANT_FUTURE || this == Instant.DISTANT_PAST) return null
     val dt = toLocalDateTime(TimeZone.currentSystemDefault())
-    LocalDate.of(dt.year, dt.monthNumber, dt.dayOfMonth)
+    LocalDate.of(dt.year, dt.month.number, dt.day)
 }.getOrNull()
 
 fun Assignment.toCalItem(): CalItem? {

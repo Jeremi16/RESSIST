@@ -15,7 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
+import kotlinx.datetime.number
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
@@ -63,7 +64,7 @@ fun Instant.formatId(): String {
         val dt = toLocalDateTime(TimeZone.currentSystemDefault())
         val hh = dt.hour.toString().padStart(2, '0')
         val mm = dt.minute.toString().padStart(2, '0')
-        "${dt.dayOfMonth} ${BULAN[dt.monthNumber]} ${dt.year} • $hh:$mm"
+        "${dt.day} ${BULAN[dt.month.number]} ${dt.year} • $hh:$mm"
     }.getOrElse { "Tanpa deadline" }
 }
 
@@ -73,6 +74,6 @@ fun Instant.dayKey(): String {
     if (this == Instant.DISTANT_PAST) return "0000-Tanpa-deadline"
     return runCatching {
         val dt = toLocalDateTime(TimeZone.currentSystemDefault())
-        "%04d-%02d-%02d".format(dt.year, dt.monthNumber, dt.dayOfMonth)
+        "%04d-%02d-%02d".format(dt.year, dt.month.number, dt.day)
     }.getOrElse { "9999-Tanpa-deadline" }
 }

@@ -26,7 +26,7 @@ import id.ac.itera.ressist.ui.statistik.StatistikViewModel
 import id.ac.itera.ressist.ui.update.UpdateViewModel
 import id.ac.itera.ressist.update.AppUpdater
 import org.koin.android.ext.koin.androidContext
-import org.koin.androidx.viewmodel.dsl.viewModel
+import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 /**
