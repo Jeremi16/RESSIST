@@ -18,7 +18,7 @@ Tanggung jawab: buat/list/revoke API key (`rsk_` + SHA256 hashed storage), `Vali
 | Method | Path | Handler | Body | Deskripsi |
 |--------|------|---------|------|-----------|
 | `GET` | `/v1/api-keys` | `List` | — | `WHERE user_id ORDER created_at DESC` → `[]keyResponse` |
-| `POST` | `/v1/api-keys` | `Create` | `{name 1-64 required, expires_in_days 1-3650 optional}` | Count `revoked_at IS NULL` < `ApiKeyMaxPerUser(5)` else `ErrTooManyKeys`. Generate raw `rsk_<base64url 32B>` prefix 12 chars, `KeyHash=sha256(raw)`, `Scopes=[]`, optional `expires_at`, `Create` → return `{id,name,prefix,scopes,expires_at,last_used_at,created_at, api_key:raw}` **sekali tampil** |
+| `POST` | `/v1/api-keys` | `Create` | `{name 1-64 required, expires_in_days 1-365 optional, scopes optional}` | Count `revoked_at IS NULL` < `ApiKeyMaxPerUser(5)` else `ErrTooManyKeys`. Generate raw `rsk_<base64url 32B>` prefix 12 chars, `KeyHash=sha256(raw)`, `Scopes` JSON (default `["read"]`; pilihan: `read`, `sync`, `assignments:write`), optional `expires_at`, `Create` → return `{id,name,prefix,scopes,expires_at,last_used_at,created_at, api_key:raw}` **sekali tampil** |
 | `DELETE` | `/v1/api-keys/:id` | `Revoke` | — | `UPDATE revoked_at=now` idempotent |
 
 ## ValidateApiKey (dipakai middleware)

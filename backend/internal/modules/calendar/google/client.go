@@ -3,6 +3,7 @@ package google
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -15,12 +16,14 @@ import (
 
 	"github.com/jeremi16/ressist-api/internal/config"
 	"github.com/jeremi16/ressist-api/internal/models"
+	"github.com/jeremi16/ressist-api/internal/pkg/secretbox"
 	"github.com/jeremi16/ressist-api/internal/pkg/text"
 	"github.com/jeremi16/ressist-api/internal/pkg/urlutil"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -35,6 +38,10 @@ const (
 // to 100 records, so 50 pages = 5.000 records per collection. Without this cap
 // the record count is set entirely by the contents of the caller's account.
 const maxPages = 50
+
+// ErrReauthRequired means Google no longer accepts the stored grant and only
+// the user can fix it, by connecting the account again.
+var ErrReauthRequired = errors.New("google re-authentication required")
 
 // CourseFetchStats carries observability counters so callers can explain
 // why tasks were skipped instead of silently returning empty.
@@ -458,7 +465,13 @@ func (c *Client) FetchGoogleJSON(ctx context.Context, endpoint string, accessTok
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("google api failed: status=%d body=%s", resp.StatusCode, string(body))
+		err := fmt.Errorf("google api failed: status=%d body=%s", resp.StatusCode, string(body))
+		// The second case is a user who unticked Classroom on the consent page.
+		if resp.StatusCode == http.StatusUnauthorized ||
+			resp.StatusCode == http.StatusForbidden && strings.Contains(string(body), "ACCESS_TOKEN_SCOPE_INSUFFICIENT") {
+			return fmt.Errorf("%w: %w", ErrReauthRequired, err)
+		}
+		return err
 	}
 
 	return json.NewDecoder(resp.Body).Decode(target)
@@ -515,7 +528,7 @@ func (c *Client) ensureGoogleAccessTokenLocked(ctx context.Context, user *models
 func (c *Client) RefreshGoogleToken(ctx context.Context, user *models.User, currentToken string) (string, error) {
 	refreshToken := text.Dereference(user.GoogleRefreshToken, "")
 	if refreshToken == "" {
-		return "", fmt.Errorf("google refresh token missing - re-auth required")
+		return "", fmt.Errorf("%w: no refresh token", ErrReauthRequired)
 	}
 
 	if c.cfg == nil || c.cfg.GoogleClientID == "" || c.cfg.GoogleClientSecret == "" {
@@ -540,6 +553,10 @@ func (c *Client) RefreshGoogleToken(ctx context.Context, user *models.User, curr
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, c.http)
 	refreshed, err := oauthConfig.TokenSource(ctx, seedToken).Token()
 	if err != nil {
+		var retrieveErr *oauth2.RetrieveError
+		if errors.As(err, &retrieveErr) && retrieveErr.ErrorCode == "invalid_grant" {
+			return "", fmt.Errorf("%w: %w", ErrReauthRequired, err)
+		}
 		return "", err
 	}
 	if text.Dereference(&refreshed.AccessToken, "") == "" {
@@ -550,66 +567,58 @@ func (c *Client) RefreshGoogleToken(ctx context.Context, user *models.User, curr
 		return "", err
 	}
 
-	return refreshed.AccessToken, nil
+	return text.Dereference(user.GoogleAccessToken, ""), nil
 }
 
-// UpdateGoogleTokens updates Google tokens in database.
+// UpdateGoogleTokens stores refreshed tokens.
 //
-// The write is guarded on the previous access token value so that a concurrent
-// refresher (another replica, or another request in this process that slipped
-// past singleflight) cannot be silently overwritten. When the guard misses we
-// adopt whatever the winner wrote instead of clobbering it.
+// The row is locked and its token compared with the one that was refreshed, so
+// a concurrent refresher (another replica) or a disconnect is never
+// overwritten; its result is adopted instead. The comparison is done here and
+// not in SQL because the stored value may be encrypted.
 func (c *Client) UpdateGoogleTokens(ctx context.Context, user *models.User, token *oauth2.Token) error {
-	oldAccess := text.Dereference(user.GoogleAccessToken, "")
-
-	updates := map[string]interface{}{
-		"google_access_token": token.AccessToken,
-	}
-
-	if !token.Expiry.IsZero() {
-		updates["google_token_expiry"] = token.Expiry.UTC()
-	}
-	if text.Dereference(&token.RefreshToken, "") != "" {
-		updates["google_refresh_token"] = token.RefreshToken
-	}
-
-	// google_access_token is a *string, so a NULL column never matches "= ''"
-	// under SQL three-valued logic. IS NOT DISTINCT FROM compares NULLs
-	// correctly and keeps the guard from reporting a false race loss.
-	var oldValue interface{}
-	if oldAccess != "" {
-		oldValue = oldAccess
-	}
-
-	res := c.db.WithContext(ctx).Model(&models.User{}).
-		Where("id = ? AND google_access_token IS NOT DISTINCT FROM ?", user.ID, oldValue).
-		Updates(updates)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		// Someone else already refreshed. Use their result; do not overwrite.
+	return c.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var fresh models.User
-		if err := c.db.WithContext(ctx).Where("id = ?", user.ID).First(&fresh).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", user.ID).First(&fresh).Error; err != nil {
 			return err
 		}
-		if tok := text.Dereference(fresh.GoogleAccessToken, ""); tok != "" {
+		stored := text.Dereference(fresh.GoogleAccessToken, "")
+		if stored != text.Dereference(user.GoogleAccessToken, "") {
+			if stored == "" {
+				return fmt.Errorf("google account was disconnected during the token refresh")
+			}
 			*user = fresh
 			return nil
 		}
-		return fmt.Errorf("google token update lost race")
-	}
 
-	// Success: mirror the write into the in-memory struct.
-	user.GoogleAccessToken = &token.AccessToken
-	if !token.Expiry.IsZero() {
-		expiry := token.Expiry.UTC()
-		user.GoogleTokenExpiry = &expiry
-	}
-	if text.Dereference(&token.RefreshToken, "") != "" {
-		user.GoogleRefreshToken = &token.RefreshToken
-	}
-	return nil
+		fresh.GoogleAccessToken = &token.AccessToken
+		if !token.Expiry.IsZero() {
+			expiry := token.Expiry.UTC()
+			fresh.GoogleTokenExpiry = &expiry
+		}
+		if token.RefreshToken != "" {
+			fresh.GoogleRefreshToken = &token.RefreshToken
+		}
+		// Map updates bypass the "secret" serializer, hence Seal.
+		updates := map[string]interface{}{"google_token_expiry": fresh.GoogleTokenExpiry}
+		for column, value := range map[string]*string{
+			"google_access_token": fresh.GoogleAccessToken, "google_refresh_token": fresh.GoogleRefreshToken,
+		} {
+			if value == nil {
+				continue
+			}
+			sealed, err := secretbox.Seal(*value)
+			if err != nil {
+				return err
+			}
+			updates[column] = sealed
+		}
+		if err := tx.Model(&models.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		*user = fresh
+		return nil
+	})
 }
 
 // Helpers

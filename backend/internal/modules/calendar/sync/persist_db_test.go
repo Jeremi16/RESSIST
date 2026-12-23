@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	gosync "sync"
 	"testing"
@@ -216,5 +217,15 @@ func TestConcurrentPersistSharesCourses(t *testing.T) {
 	db.Model(&models.Course{}).Count(&got)
 	if got != courses {
 		t.Fatalf("%d courses, want %d", got, courses)
+	}
+}
+
+func TestPersistRefusesADeletedUser(t *testing.T) {
+	db := testdb.New(t)
+	_, err := NewSyncService(db).PersistAssignments(context.Background(), "gone", "moodle", []AssignmentRecord{record("1", "T", "C", time.Hour)}, "{}")
+	var events int64
+	db.Model(&models.Event{}).Count(&events)
+	if !errors.Is(err, ErrUserGone) || events != 0 {
+		t.Errorf("err=%v events=%d", err, events)
 	}
 }

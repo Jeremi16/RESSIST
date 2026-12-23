@@ -2,6 +2,8 @@ package database
 
 import (
 	"fmt"
+	"log"
+	"os"
 	"time"
 
 	"gorm.io/driver/postgres"
@@ -21,7 +23,15 @@ func Open(databaseURL string) (*gorm.DB, error) {
 		DSN:                  databaseURL,
 		PreferSimpleProtocol: true,
 	}), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Warn),
+		// ParameterizedQueries keeps values out of the log: slow and failed
+		// statements would otherwise print tokens and verification codes.
+		// Not-found is an ordinary answer here, not a warning.
+		Logger: logger.New(log.New(os.Stdout, "", log.LstdFlags), logger.Config{
+			SlowThreshold:             500 * time.Millisecond,
+			LogLevel:                  logger.Warn,
+			IgnoreRecordNotFoundError: true,
+			ParameterizedQueries:      true,
+		}),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)

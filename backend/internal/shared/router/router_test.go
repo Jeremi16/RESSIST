@@ -8,11 +8,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jeremi16/ressist-api/internal/app"
 	"github.com/jeremi16/ressist-api/internal/config"
 	"github.com/jeremi16/ressist-api/internal/models"
+	"github.com/jeremi16/ressist-api/internal/shared/middleware"
 	"github.com/jeremi16/ressist-api/internal/shared/router"
 	"github.com/jeremi16/ressist-api/internal/testdb"
 )
@@ -75,28 +78,30 @@ func TestAccessMatrix(t *testing.T) {
 		{"bot", []string{"X-Bot-Token", botToken, "X-Act-As-User", a.user.ID}},
 	}
 	for route, want := range map[string]string{ // none jwt key bot
-		"GET /v1/user":                       "401 200 200 401",
-		"PUT /v1/user":                       "401 400 401 401",
-		"GET /v1/user/course-aliases":        "401 200 401 401",
-		"POST /v1/user/telegram/verify-code": "401 200 401 401",
-		"GET /v1/calendar/preview":           "401 200 200 401",
-		"GET /v1/courses":                    "401 200 200 401",
-		"GET /v1/assignments":                "401 200 200 200",
-		"POST /v1/assignments/complete":      "401 400 401 400",
-		"GET /v1/api-keys":                   "401 200 401 401",
-		"POST /v1/telegram/test-reminder":    "401 503 401 401",
-		"GET /v1/auth/me":                    "401 200 401 401",
-		"GET /auth/me":                       "401 200 401 401",
-		"POST /v1/auth/sync":                 "401 200 401 401",
-		"GET /internal/scheduler/due":        "401 401 401 200",
-		"GET /internal/users/by-telegram/1":  "401 401 401 404",
-		"GET /metrics":                       "401 401 401 200",
-		"GET /livez":                         "200 200 200 200",
-		"GET /readyz":                        "200 200 200 200",
-		"GET /healthz":                       "200 200 200 200",
-		"GET /openapi.json":                  "200 200 200 200",
-		"GET /v1/openapi.json":               "200 200 200 200",
-		"GET /nope":                          "404 404 404 404",
+		"GET /v1/user":                        "401 200 200 401",
+		"PUT /v1/user":                        "401 400 401 401",
+		"POST /v1/calendar/test":              "401 400 403 401",
+		"GET /v1/calendar/preview?force=true": "401 200 403 401",
+		"GET /v1/user/course-aliases":         "401 200 401 401",
+		"POST /v1/user/telegram/verify-code":  "401 200 401 401",
+		"GET /v1/calendar/preview":            "401 200 200 401",
+		"GET /v1/courses":                     "401 200 200 401",
+		"GET /v1/assignments":                 "401 200 200 200",
+		"POST /v1/assignments/complete":       "401 400 403 400",
+		"GET /v1/api-keys":                    "401 200 401 401",
+		"POST /v1/telegram/test-reminder":     "401 503 401 401",
+		"GET /v1/auth/me":                     "401 200 401 401",
+		"GET /auth/me":                        "401 200 401 401",
+		"POST /v1/auth/sync":                  "401 200 401 401",
+		"GET /internal/scheduler/due":         "401 401 401 200",
+		"GET /internal/users/by-telegram/1":   "401 401 401 404",
+		"GET /metrics":                        "401 401 401 200",
+		"GET /livez":                          "200 200 200 200",
+		"GET /readyz":                         "200 200 200 200",
+		"GET /healthz":                        "200 200 200 200",
+		"GET /openapi.json":                   "200 200 200 200",
+		"GET /v1/openapi.json":                "200 200 200 200",
+		"GET /nope":                           "404 404 404 404",
 	} {
 		got := make([]string, len(credentials))
 		for i, c := range credentials {
@@ -104,6 +109,57 @@ func TestAccessMatrix(t *testing.T) {
 		}
 		if s := strings.Join(got, " "); s != want {
 			t.Errorf("%s = %s, want %s (none jwt key bot)", route, s, want)
+		}
+	}
+}
+
+// Only a key created with assignments:write completes tasks, only its owner's,
+// and the scope opens nothing else.
+func TestWriteScope(t *testing.T) {
+	a := setup(t)
+	newKey := func(scopes ...string) string {
+		_, raw, err := a.app.ApiKey.Service.Create(context.Background(), a.user.ID, "w", nil, scopes...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	writeKey, legacyKey := newKey(middleware.ScopeAssignmentsWrite), newKey()
+	if err := a.app.DB.Model(&models.ApiKey{}).Where("prefix = ?", legacyKey[:12]).Update("scopes", "[]").Error; err != nil {
+		t.Fatal(err)
+	}
+	other := testdb.User(t, a.app.DB, nil)
+	add := func(userID string) string {
+		e := models.Event{ID: uuid.NewString(), UserID: userID, Title: "Tugas", Deadline: time.Now().Add(time.Hour), Source: "moodle"}
+		if err := a.app.DB.Create(&e).Error; err != nil {
+			t.Fatal(err)
+		}
+		return e.ID
+	}
+	mine, theirs := add(a.user.ID), add(other.ID)
+	complete := func(key, id string) int {
+		return a.do("POST /v1/assignments/complete", `{"assignment_id":"`+id+`"}`, "X-API-Key", key).Code
+	}
+	if code := a.do("GET /v1/calendar/preview?force=true", "", "X-API-Key", legacyKey).Code; code != 200 {
+		t.Errorf("legacy key sync = %d", code)
+	}
+	for name, key := range map[string]string{"read-only": a.key, "legacy": legacyKey} {
+		if code := complete(key, mine); code != 403 {
+			t.Errorf("%s key = %d", name, code)
+		}
+	}
+	if testdb.Reload[models.Event](t, a.app.DB, mine).Completed {
+		t.Error("a key without the scope completed a task")
+	}
+	if code := complete(writeKey, theirs); code != 404 {
+		t.Errorf("someone else's task = %d", code)
+	}
+	if code := complete(writeKey, mine); code != 200 || !testdb.Reload[models.Event](t, a.app.DB, mine).Completed {
+		t.Errorf("write key = %d", code)
+	}
+	for route, want := range map[string]int{"GET /v1/assignments": 403, "PUT /v1/user": 401, "DELETE /v1/user": 401, "POST /v1/api-keys": 401, "POST /v1/auth/sync": 401} {
+		if w := a.do(route, `{"name":"x"}`, "X-API-Key", writeKey); w.Code != want {
+			t.Errorf("%s = %d", route, w.Code)
 		}
 	}
 }
@@ -122,6 +178,34 @@ func TestBotIsNotThrottledByAddress(t *testing.T) {
 		if w := a.do("GET /v1/assignments", "", "X-Bot-Token", botToken, "X-Act-As-User", user.ID); w.Code != 200 {
 			t.Fatalf("bot call %d = %d", i, w.Code)
 		}
+	}
+}
+
+// The web BFF refreshes for every user from one address.
+func TestRefreshIsNotSharedPerAddress(t *testing.T) {
+	a := setup(t)
+	for i := 0; i < 20; i++ {
+		if w := a.do("POST /v1/auth/refresh", "", "X-Refresh-Token", fmt.Sprint("t", i)); w.Code != 401 {
+			t.Fatalf("user %d = %d", i, w.Code)
+		}
+	}
+	codes := map[int]int{}
+	for i := 0; i < 15; i++ {
+		codes[a.do("POST /v1/auth/refresh", "", "X-Refresh-Token", "same").Code]++
+	}
+	if codes[401] < 10 || codes[429] == 0 {
+		t.Errorf("one token: %v", codes)
+	}
+}
+
+func TestPanicIsCounted(t *testing.T) {
+	a := setup(t)
+	a.engine.GET("/boom", func(*gin.Context) { panic("boom") })
+	if w := a.do("GET /boom", ""); w.Code != 500 {
+		t.Fatalf("panic = %d", w.Code)
+	}
+	if body := a.do("GET /metrics", "", "X-Bot-Token", botToken).Body.String(); !strings.Contains(body, `path="/boom",status="500"`) {
+		t.Error("the panic is missing from the metrics")
 	}
 }
 

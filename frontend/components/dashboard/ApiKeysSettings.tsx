@@ -35,12 +35,28 @@ const EXPIRY_OPTIONS = [
   { value: "365", label: "1 tahun" },
 ];
 
+const SYNC_SCOPE = "sync";
+const WRITE_SCOPE = "assignments:write";
+
+/** `scopes` is a JSON array string; "[]" is a key from before scopes existed. */
+function describeScopes(scopes: string): string {
+  if (!scopes || scopes === "[]") return "Baca, sinkronisasi";
+  const labels = [
+    scopes.includes('"read"') && "Baca",
+    scopes.includes(`"${SYNC_SCOPE}"`) && "sinkronisasi",
+    scopes.includes(`"${WRITE_SCOPE}"`) && "tandai selesai",
+  ];
+  return labels.filter(Boolean).join(", ");
+}
+
 export function ApiKeysSettings() {
   const [keys, setKeys] = useState<ApiKeyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [expiry, setExpiry] = useState<string>("never");
+  const [canSync, setCanSync] = useState(false);
+  const [canComplete, setCanComplete] = useState(false);
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [rawKey, setRawKey] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -77,7 +93,11 @@ export function ApiKeysSettings() {
       const res = await apiFetch("/api/api-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), expires_in_days }),
+        body: JSON.stringify({
+          name: name.trim(),
+          expires_in_days,
+          scopes: ["read", ...(canSync ? [SYNC_SCOPE] : []), ...(canComplete ? [WRITE_SCOPE] : [])],
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -87,6 +107,8 @@ export function ApiKeysSettings() {
       setRawKey(data.api_key);
       setName("");
       setExpiry("never");
+      setCanSync(false);
+      setCanComplete(false);
       await fetchKeys();
     } catch {
       setError("Gagal membuat API key");
@@ -234,6 +256,24 @@ export function ApiKeysSettings() {
             {creating ? "Membuat..." : "Buat"}
           </button>
         </div>
+        <label className="flex items-start gap-2 text-xs text-black/70 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={canSync}
+            onChange={(e) => setCanSync(e.target.checked)}
+            className="mt-0.5 accent-[#0059D0]"
+          />
+          <span>Izinkan memicu sinkronisasi LMS.</span>
+        </label>
+        <label className="flex items-start gap-2 text-xs text-black/70 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={canComplete}
+            onChange={(e) => setCanComplete(e.target.checked)}
+            className="mt-0.5 accent-[#0059D0]"
+          />
+          <span>Izinkan menandai tugas selesai. Tanpa kedua izin ini, key hanya bisa membaca.</span>
+        </label>
         {error && <p className="text-xs text-red-500">{error}</p>}
         <p className="text-xs text-black/30">Maks 5 key aktif. Key tidak bisa dipakai untuk buat key baru.</p>
       </div>
@@ -266,6 +306,7 @@ export function ApiKeysSettings() {
                       Dibuat {new Date(k.created_at).toLocaleDateString("id-ID")} •{" "}
                       {k.last_used_at ? `Terakhir dipakai ${new Date(k.last_used_at).toLocaleDateString("id-ID")}` : "Belum dipakai"}
                       {k.expires_at ? ` • Exp ${new Date(k.expires_at).toLocaleDateString("id-ID")}` : " • Never expire"}
+                      {` • Izin: ${describeScopes(k.scopes)}`}
                     </p>
                   </div>
                   <button
@@ -291,6 +332,7 @@ export function ApiKeysSettings() {
           <div className="bg-white/10 rounded-lg px-3 py-2">GET /v1/calendar/preview — preview kalender</div>
           <div className="bg-white/10 rounded-lg px-3 py-2">GET /v1/courses — daftar matkul</div>
           <div className="bg-white/10 rounded-lg px-3 py-2">GET /v1/user — profil</div>
+          <div className="bg-white/10 rounded-lg px-3 py-2">POST /v1/assignments/complete — tandai selesai (butuh izin)</div>
         </div>
         <p className="text-xs text-white/60">
           Header: <code className="bg-white/10 px-1 rounded">X-API-Key: rsk_...</code> atau <code className="bg-white/10 px-1 rounded">Authorization: ApiKey rsk_...</code>

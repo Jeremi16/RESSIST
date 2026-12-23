@@ -1,6 +1,7 @@
 package user
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,8 @@ func TestUpdate(t *testing.T) {
 func TestDisconnectGoogle(t *testing.T) {
 	db := testdb.New(t)
 	h := NewHandler(db)
+	google := &revoker{}
+	h.http = &http.Client{Transport: google}
 	now := time.Now()
 	user := testdb.User(t, db, func(u *models.User) {
 		u.GoogleAccessToken, u.GoogleRefreshToken, u.GoogleTokenExpiry, u.GoogleClassroomEnabled = ptr("a"), ptr("r"), &now, true
@@ -120,6 +123,9 @@ func TestDisconnectGoogle(t *testing.T) {
 	db.Model(&models.Event{}).Pluck("source", &sources)
 	if len(sources) != 1 || sources[0] != "moodle" {
 		t.Errorf("remaining = %v", sources)
+	}
+	if len(google.bodies) != 1 || google.bodies[0] != "token=r" {
+		t.Errorf("revoke = %q", google.bodies)
 	}
 	testhttp.Call(t, h.DisconnectGoogleClassroom, "", "POST /d", "", "").Expect(t, 401)
 }

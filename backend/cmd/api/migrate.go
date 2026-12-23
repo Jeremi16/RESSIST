@@ -6,6 +6,7 @@ import (
 
 	"github.com/jeremi16/ressist-api/internal/config"
 	"github.com/jeremi16/ressist-api/internal/database"
+	"github.com/jeremi16/ressist-api/internal/pkg/secretbox"
 )
 
 // runMigrate applies pending schema migrations and exits. It is the release
@@ -42,8 +43,16 @@ func runMigrate(args []string) error {
 		}
 		return nil
 	}
+	if err := secretbox.Configure(cfg.DataEncryptionKey); err != nil {
+		return err
+	}
+	if len(args) > 0 && args[0] == "decrypt-secrets" {
+		n, err := database.DecryptSecrets(db)
+		log.Printf("[migrate] decrypted %d stored credentials", n)
+		return err
+	}
 	if len(args) > 0 {
-		return fmt.Errorf("unknown argument %q (supported: status)", args[0])
+		return fmt.Errorf("unknown argument %q (supported: status, decrypt-secrets)", args[0])
 	}
 
 	if err := database.Migrate(db); err != nil {

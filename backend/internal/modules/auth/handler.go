@@ -30,21 +30,11 @@ const (
 	syncCooldown = time.Hour
 )
 
-// Re-export sync types to keep handler API compatible without duplication.
-type AssignmentRecord = sync.AssignmentRecord
-type NewAssignmentInfo = sync.NewAssignmentInfo
-
-// CalendarSyncService persists assignments and returns newly created ones.
-type CalendarSyncService interface {
-	PersistAssignments(ctx context.Context, userID string, provider string, assignments []AssignmentRecord, courseAliasesJSON string) ([]NewAssignmentInfo, error)
-	PersistAssignmentsWithoutStale(ctx context.Context, userID string, provider string, assignments []AssignmentRecord, courseAliasesJSON string) ([]NewAssignmentInfo, error)
-}
-
-// CalendarProvider abstracts LMS provider discovery and assignment fetching.
+// CalendarProvider syncs the LMS providers of a user.
 type CalendarProvider interface {
 	GetEnabledProviders(user *models.User) []string
-	FetchProviderAssignments(ctx context.Context, provider string, user *models.User) ([]AssignmentRecord, error)
-	MergeAvailableClassCodes(ctx context.Context, userID string, records []AssignmentRecord)
+	// SyncUser reports false when the sync goes on in the background.
+	SyncUser(ctx context.Context, user *models.User, providers []string) (sync.Outcome, bool)
 }
 
 // Handler handles authentication HTTP requests.
@@ -52,7 +42,6 @@ type Handler struct {
 	cfg      *config.Config
 	auth     *Service
 	db       *gorm.DB
-	syncSvc  CalendarSyncService
 	calendar CalendarProvider
 }
 
@@ -64,18 +53,12 @@ func NewHandler(cfg *config.Config, authSvc *Service, db *gorm.DB, cal CalendarP
 		db:       db,
 		calendar: cal,
 	}
-	h.syncSvc = sync.NewSyncService(db)
 	return h
 }
 
 // SetCalendarProvider injects or replaces the calendar provider.
 func (h *Handler) SetCalendarProvider(p CalendarProvider) {
 	h.calendar = p
-}
-
-// SetSyncService injects or replaces the sync service.
-func (h *Handler) SetSyncService(s CalendarSyncService) {
-	h.syncSvc = s
 }
 
 // GoogleLogin initiates OAuth login flow.
@@ -381,8 +364,21 @@ func (h *Handler) SyncAfterLogin(c *gin.Context) {
 		}
 	}
 
-	result, succeeded := h.syncUserLMS(ctx, &user, providers)
-	if succeeded == 0 {
+	result, done := h.calendar.SyncUser(ctx, &user, providers)
+	if !done {
+		c.JSON(http.StatusOK, gin.H{
+			"synced":              false,
+			"in_progress":         true,
+			"message":             "sync_in_progress",
+			"reason":              "Sinkronisasi masih berjalan, tugas baru akan muncul sebentar lagi",
+			"providers":           providers,
+			"totalEvents":         0,
+			"newAssignments":      result.Created,
+			"newAssignmentsCount": 0,
+		})
+		return
+	}
+	if result.Succeeded == 0 {
 		// Every provider failed. Reporting success here told the user their
 		// tasks were up to date while nothing had been fetched. Still a 200, like
 		// no_lms_configured: a 5xx makes the mobile app retry the whole fan-out.
@@ -400,75 +396,10 @@ func (h *Handler) SyncAfterLogin(c *gin.Context) {
 		"synced":              true,
 		"providers":           providers,
 		"totalEvents":         result.TotalEvents,
-		"newAssignments":      result.NewAssignments,
-		"newAssignmentsCount": len(result.NewAssignments),
+		"newAssignments":      result.Created,
+		"newAssignmentsCount": len(result.Created),
 		"message":             fmt.Sprintf("Berhasil sinkronisasi %d tugas", result.TotalEvents),
 	})
-}
-
-// syncUserLMS syncs assignments from all enabled LMS providers and reports how
-// many of them succeeded.
-func (h *Handler) syncUserLMS(ctx context.Context, user *models.User, providers []string) (*loginSyncResult, int) {
-	result := &loginSyncResult{
-		NewAssignments: make([]loginNewAssignment, 0),
-	}
-	successPerProvider := make(map[string]bool)
-	for _, provider := range providers {
-		assignments, err := h.calendar.FetchProviderAssignments(ctx, provider, user)
-		var partial *sync.PartialFetchError
-		isPartial := errors.As(err, &partial)
-		if err != nil && !isPartial {
-			log.Printf("[auth] FetchProviderAssignments failed provider=%s user=%s err=%v", provider, user.ID, err)
-			continue
-		}
-		if isPartial && partial != nil {
-			assignments = partial.Assignments
-			log.Printf("[auth] partial fetch provider=%s user=%s kept=%d failedCourses=%v",
-				provider, user.ID, len(assignments), partial.FailedCourses)
-		}
-
-		if h.syncSvc == nil {
-			result.TotalEvents += len(assignments)
-			successPerProvider[provider] = true
-			continue
-		}
-
-		var newAssignments []sync.NewAssignmentInfo
-		if isPartial {
-			newAssignments, err = h.syncSvc.PersistAssignmentsWithoutStale(ctx, user.ID, provider, assignments, user.CourseAliases)
-		} else {
-			newAssignments, err = h.syncSvc.PersistAssignments(ctx, user.ID, provider, assignments, user.CourseAliases)
-		}
-		if err != nil {
-			log.Printf("[auth] PersistAssignments failed provider=%s user=%s err=%v", provider, user.ID, err)
-			continue
-		}
-
-		h.calendar.MergeAvailableClassCodes(ctx, user.ID, assignments)
-		result.TotalEvents += len(assignments)
-		result.NewAssignments = append(result.NewAssignments, convertToLoginAssignments(newAssignments)...)
-		successPerProvider[provider] = true
-	}
-
-	// Update per-provider timestamps
-	if len(successPerProvider) > 0 {
-		now := time.Now().UTC()
-		updates := make(map[string]interface{})
-		if successPerProvider["moodle"] {
-			updates["moodle_last_synced_at"] = now
-		}
-		if successPerProvider["google_classroom"] {
-			updates["google_classroom_last_synced_at"] = now
-		}
-		if len(updates) > 0 {
-			updates["lms_last_synced_at"] = now
-			if err := h.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
-				log.Printf("[auth] failed to update per-provider timestamps user=%s err=%v", user.ID, err)
-			}
-		}
-	}
-
-	return result, len(successPerProvider)
 }
 
 // Helper methods
@@ -575,31 +506,4 @@ func (h *Handler) redirectError(c *gin.Context, reason string) {
 		sep = "&"
 	}
 	c.Redirect(http.StatusTemporaryRedirect, base+sep+"reason="+url.QueryEscape(reason))
-}
-
-func convertToLoginAssignments(assignments []NewAssignmentInfo) []loginNewAssignment {
-	result := make([]loginNewAssignment, len(assignments))
-	for i, a := range assignments {
-		result[i] = loginNewAssignment{
-			Title:    a.Title,
-			Course:   a.Course,
-			Deadline: a.Deadline,
-			Source:   a.Source,
-		}
-	}
-	return result
-}
-
-// loginSyncResult and loginNewAssignment are local DTOs mirroring handlers/types.go.
-
-type loginSyncResult struct {
-	TotalEvents    int                  `json:"total_events"`
-	NewAssignments []loginNewAssignment `json:"new_assignments"`
-}
-
-type loginNewAssignment struct {
-	Title    string    `json:"title"`
-	Course   string    `json:"course"`
-	Deadline time.Time `json:"deadline"`
-	Source   string    `json:"source"`
 }

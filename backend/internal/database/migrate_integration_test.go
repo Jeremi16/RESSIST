@@ -16,7 +16,8 @@ import (
 //	$env:MIGRATION_TEST_DATABASE_URL="postgresql://user@127.0.0.1:5432/scratch?sslmode=disable"
 //	go test ./internal/database -run Integration -v
 //
-// CI has no Postgres, so these are opt-in rather than part of `go test ./...`.
+// They drop the public schema, so this must never be the TEST_DATABASE_URL
+// database. CI provides a separate one.
 func integrationDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	url := os.Getenv("MIGRATION_TEST_DATABASE_URL")

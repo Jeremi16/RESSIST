@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"syscall"
@@ -20,6 +21,10 @@ import (
 )
 
 const upcomingWindowDays = 60
+
+// ErrNotCalendar means the URL answered with something other than a calendar,
+// usually because its token is no longer valid.
+var ErrNotCalendar = errors.New("moodle did not return a calendar")
 
 // maxCalendarBytes caps how much of a Moodle ICS export we will read.
 const maxCalendarBytes = 8 << 20 // 8 MiB
@@ -163,19 +168,23 @@ func (c *Client) FetchMoodleCalendar(ctx context.Context, calendarURL string) (s
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(calendarURL), nil)
 	if err != nil {
-		return "", err
+		return "", errors.New("moodle calendar url is invalid")
 	}
 	req.Header.Set("User-Agent", "ressist-api/1.0")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", err
+		// A *url.Error prints the URL, whose authtoken opens the calendar.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return "", fmt.Errorf("moodle fetch failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("moodle fetch failed: status=%d body=%s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("moodle fetch failed: status=%d", resp.StatusCode)
 	}
 
 	// Cap the read: an ICS export is small, and an unbounded io.ReadAll lets
@@ -187,7 +196,12 @@ func (c *Client) FetchMoodleCalendar(ctx context.Context, calendarURL string) (s
 	if len(data) > maxCalendarBytes {
 		return "", fmt.Errorf("moodle calendar exceeds %d bytes", maxCalendarBytes)
 	}
-	return string(data), nil
+	// Moodle answers 200 "Invalid authentication" once the token was reset.
+	// Read as a calendar that is an empty one, so it must be told apart.
+	if raw := string(data); strings.TrimSpace(raw) == "" || strings.Contains(raw, "BEGIN:V") {
+		return raw, nil
+	}
+	return "", ErrNotCalendar
 }
 
 // ParseMoodleEvents parses ICS data and filters by user class.

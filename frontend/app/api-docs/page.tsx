@@ -119,9 +119,10 @@ export default function Docs() {
           <div className="bg-amber-50 border border-amber-200 rounded-none p-4 flex gap-3">
             <AlertTriangle className="size-5 text-amber-600 shrink-0" />
             <p className="font-serif text-sm text-amber-800 leading-relaxed">
-              <strong>API Key hanya untuk membaca.</strong> Semua endpoint tulis
-              (tandai selesai, ubah profil, kirim notifikasi test) hanya bisa
-              lewat website dengan login. Daftar lengkapnya di bawah.
+              <strong>API Key bawaannya hanya untuk membaca.</strong> Menandai tugas
+              selesai butuh key yang dibuat dengan izin{" "}
+              <code className="px-1 py-0.5 bg-white rounded">assignments:write</code>. Endpoint tulis lain
+              (ubah profil, kirim notifikasi test) hanya bisa lewat website dengan login.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -248,13 +249,13 @@ export default function Docs() {
             <KeyRound className="size-4" /> Kelola API Key (via website, butuh login)
           </h2>
           <div className="space-y-2">
-            <EndpointRow method="POST" path="/v1/api-keys" desc='buat key {name, expires_in_days? 1-3650}' auth="Bearer" />
+            <EndpointRow method="POST" path="/v1/api-keys" desc='buat key {name, expires_in_days? 1-365, scopes?}' auth="Bearer" />
             <div className="bg-white border border-black/5 rounded-none p-3 space-y-2 overflow-hidden">
               <p className="text-xs font-medium text-black/40">Body</p>
               <code className="block text-xs font-mono bg-[#F5F5F5] rounded-none px-3 py-2 break-all [overflow-wrap:anywhere]">
-                {`{ "name": "curl laptop", "expires_in_days": 30 }`}
+                {`{ "name": "curl laptop", "expires_in_days": 30, "scopes": ["read", "assignments:write"] }`}
               </code>
-              <p className="text-xs text-black/40">Omit expires_in_days = tidak pernah kedaluwarsa. Response 201:</p>
+              <p className="text-xs text-black/40">Omit expires_in_days = 90 hari. Izin: read, sync, assignments:write; omit scopes = read. Response 201:</p>
               <code className="block text-xs font-mono bg-black text-white rounded-none px-3 py-2 break-all [overflow-wrap:anywhere]">
                 {`{ "id":"uuid", "name":"curl laptop", "prefix":"rsk_abc123", "api_key":"rsk_... (sekali!)", "expires_at":"2026-04-07T00:00:00Z" }`}
               </code>
@@ -281,9 +282,10 @@ export default function Docs() {
             <EndpointRow method="GET" path="/v1/assignments" desc="daftar tugas (filter muted/kelas, sort deadline ASC)" auth="API Key" />
             <EndpointRow method="GET" path="/v1/calendar/preview?sort=deadline_asc&force=false" desc="preview kalender cache, sort: deadline_asc/desc/newest/oldest" auth="API Key" />
             <EndpointRow method="GET" path="/v1/calendar/raw" desc="event kalender mentah" auth="API Key" />
-            <EndpointRow method="POST" path="/v1/calendar/test" desc="test sync tanpa simpan cache" auth="API Key" />
+            <EndpointRow method="POST" path="/v1/calendar/test" desc="test sync tanpa simpan cache, butuh izin sync" auth="API Key" />
             <EndpointRow method="GET" path="/v1/courses" desc="daftar mata kuliah unik" auth="API Key" />
             <EndpointRow method="GET" path="/v1/user" desc="profil + settings kamu" auth="API Key" />
+            <EndpointRow method="POST" path="/v1/assignments/complete" desc="tandai selesai {assignment_id}, butuh izin assignments:write; tugas Classroom tidak bisa" auth="API Key" />
           </div>
         </section>
 

@@ -9,26 +9,30 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jeremi16/ressist-api/internal/models"
 	"github.com/jeremi16/ressist-api/internal/pkg/classcode"
 	"github.com/jeremi16/ressist-api/internal/pkg/coursealias"
+	"github.com/jeremi16/ressist-api/internal/pkg/secretbox"
 	"github.com/jeremi16/ressist-api/internal/pkg/text"
 	"github.com/jeremi16/ressist-api/internal/pkg/urlutil"
 	"github.com/jeremi16/ressist-api/internal/shared/middleware"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Handler handles user HTTP requests.
 type Handler struct {
 	db                  *gorm.DB
 	telegramBotUsername string
+	http                *http.Client
 }
 
 // NewHandler creates a new user Handler.
 func NewHandler(db *gorm.DB) *Handler {
-	return &Handler{db: db, telegramBotUsername: "ressist_bot"}
+	return NewHandlerWithConfig(db, "")
 }
 
 // NewHandlerWithConfig creates a new user Handler with injected config.
@@ -37,7 +41,7 @@ func NewHandlerWithConfig(db *gorm.DB, telegramBotUsername string) *Handler {
 	if username == "" {
 		username = "ressist_bot"
 	}
-	return &Handler{db: db, telegramBotUsername: username}
+	return &Handler{db: db, telegramBotUsername: username, http: &http.Client{Timeout: googleRevokeTimeout}}
 }
 
 // GetCurrentUser returns the current authenticated user's profile.
@@ -54,7 +58,12 @@ func (h *Handler) GetCurrentUser(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, h.buildUserResponse(user))
+	response := h.buildUserResponse(user)
+	if !middleware.HasFullAccess(c) {
+		// The URL contains an authtoken for the user's Moodle calendar.
+		response.MoodleCalendarURL = nil
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // UpdateCurrentUser updates the current user's settings.
@@ -81,7 +90,12 @@ func (h *Handler) UpdateCurrentUser(c *gin.Context) {
 		return
 	}
 
-	updateData := h.buildUpdateData(&req)
+	updateData, err := h.buildUpdateData(&req)
+	if err != nil {
+		log.Printf("[user] encrypt settings failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update user"})
+		return
+	}
 	if len(updateData) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no fields to update"})
 		return
@@ -112,7 +126,11 @@ func (h *Handler) DisconnectGoogleClassroom(c *gin.Context) {
 		return
 	}
 
+	var user models.User
 	if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", userID).First(&user).Error; err != nil {
+			return err
+		}
 		if err := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]interface{}{
 			"google_access_token":      nil,
 			"google_refresh_token":     nil,
@@ -121,15 +139,23 @@ func (h *Handler) DisconnectGoogleClassroom(c *gin.Context) {
 			"lms_last_synced_at":       nil,
 
 			"google_classroom_last_synced_at": nil,
+			"google_sync_error":               "",
+			"google_sync_failed_at":           nil,
+			"google_sync_failures":            0,
 		}).Error; err != nil {
 			return err
 		}
 
 		return tx.Where("user_id = ? AND source = ?", userID, "google_classroom").Delete(&models.Event{}).Error
 	}); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			h.handleUserError(c, err)
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to disconnect google classroom"})
 		return
 	}
+	h.revokeGoogle(c.Request.Context(), &user)
 
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
@@ -161,20 +187,18 @@ func (h *Handler) AddCourseAlias(c *gin.Context) {
 		return
 	}
 
-	user, err := h.getCurrentUser(c)
-	if err != nil {
+	if utf8.RuneCountInString(original) > maxNameRunes || utf8.RuneCountInString(alias) > maxNameRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "original_name or alias is too long"})
 		return
 	}
 
-	aliases := coursealias.Parse(user.CourseAliases)
-	aliases[original] = alias
-
-	if err := h.updateCourseAliases(c, user.ID, aliases); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update alias"})
-		return
-	}
-
-	c.JSON(http.StatusOK, courseAliasResponse{Aliases: aliases})
+	h.editCourseAliases(c, func(aliases map[string]string) error {
+		if _, known := aliases[original]; !known && len(aliases) >= maxPreferenceItems {
+			return errTooManyAliases
+		}
+		aliases[original] = alias
+		return nil
+	})
 }
 
 // DeleteCourseAlias removes a course alias.
@@ -185,20 +209,10 @@ func (h *Handler) DeleteCourseAlias(c *gin.Context) {
 		return
 	}
 
-	user, err := h.getCurrentUser(c)
-	if err != nil {
-		return
-	}
-
-	aliases := coursealias.Parse(user.CourseAliases)
-	delete(aliases, strings.TrimSpace(req.OriginalName))
-
-	if err := h.updateCourseAliases(c, user.ID, aliases); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete alias"})
-		return
-	}
-
-	c.JSON(http.StatusOK, courseAliasResponse{Aliases: aliases})
+	h.editCourseAliases(c, func(aliases map[string]string) error {
+		delete(aliases, strings.TrimSpace(req.OriginalName))
+		return nil
+	})
 }
 
 // GenerateTelegramVerifyCode generates a new verification code for Telegram.
@@ -216,7 +230,7 @@ func (h *Handler) GenerateTelegramVerifyCode(c *gin.Context) {
 	expiresAt := time.Now().Add(10 * time.Minute)
 
 	// A new code clears any lockout so a user who fumbled earlier is not stuck.
-	if err := h.db.Model(&models.User{}).Where("id = ?", user.ID).Updates(map[string]interface{}{
+	if err := h.db.WithContext(c.Request.Context()).Model(&models.User{}).Where("id = ?", user.ID).Updates(map[string]interface{}{
 		"telegram_verify_code":    code,
 		"telegram_verify_expires": expiresAt,
 	}).Error; err != nil {
@@ -292,16 +306,21 @@ func (h *Handler) validateUpdateRequest(c *gin.Context, user *models.User, req *
 
 	if req.WhatsAppNumber != nil {
 		trimmed := strings.TrimSpace(*req.WhatsAppNumber)
-		if trimmed != "" && len(text.OnlyDigits(trimmed)) < 10 {
+		if trimmed != "" && (len(text.OnlyDigits(trimmed)) < 10 || len(trimmed) > maxWhatsAppLength) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid whatsapp number"})
 			return errors.New("invalid whatsapp number")
 		}
 	}
 
+	if err := validatePreferences(req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return err
+	}
+
 	return nil
 }
 
-func (h *Handler) buildUpdateData(req *userUpdateRequest) map[string]interface{} {
+func (h *Handler) buildUpdateData(req *userUpdateRequest) (map[string]interface{}, error) {
 	updateData := make(map[string]interface{})
 	nullableString := func(value *string) interface{} {
 		if value == nil {
@@ -340,7 +359,11 @@ func (h *Handler) buildUpdateData(req *userUpdateRequest) map[string]interface{}
 	// POST /internal/telegram/verify, which proves control of the chat by
 	// presenting a single-use code generated in-app.
 	if req.MoodleCalendarURL != nil {
-		updateData["moodle_calendar_url"] = nullableString(req.MoodleCalendarURL)
+		sealed, err := secretbox.Seal(strings.TrimSpace(*req.MoodleCalendarURL))
+		if err != nil {
+			return nil, err
+		}
+		updateData["moodle_calendar_url"] = nullableString(&sealed)
 	}
 	if req.ClassCode != nil {
 		updateData["class_code"] = nullableString(req.ClassCode)
@@ -369,20 +392,51 @@ func (h *Handler) buildUpdateData(req *userUpdateRequest) map[string]interface{}
 	// calendar URL waited until the old one's sync had aged out.
 	if req.MoodleEnabled != nil || req.MoodleCalendarURL != nil {
 		updateData["moodle_last_synced_at"] = nil
+		updateData["moodle_sync_error"] = ""
+		updateData["moodle_sync_failed_at"] = nil
+		updateData["moodle_sync_failures"] = 0
 	}
 	if req.GoogleClassroomEnabled != nil {
 		updateData["google_classroom_last_synced_at"] = nil
+		updateData["google_sync_error"] = ""
+		updateData["google_sync_failed_at"] = nil
+		updateData["google_sync_failures"] = 0
 	}
 
-	return updateData
+	return updateData, nil
 }
 
-func (h *Handler) updateCourseAliases(c *gin.Context, userID string, aliases map[string]string) error {
-	jsonStr := coursealias.ToJSON(aliases)
-	return h.db.WithContext(c.Request.Context()).
-		Model(&models.User{}).
-		Where("id = ?", userID).
-		Update("course_aliases", jsonStr).Error
+var errTooManyAliases = errors.New("too many course aliases")
+
+// editCourseAliases changes the alias map under a row lock, so two edits at
+// the same time cannot overwrite each other, and writes the response.
+func (h *Handler) editCourseAliases(c *gin.Context, edit func(map[string]string) error) {
+	userID, ok := middleware.AuthenticatedUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var aliases map[string]string
+	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		var user models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "course_aliases").Where("id = ?", userID).First(&user).Error; err != nil {
+			return err
+		}
+		aliases = coursealias.Parse(user.CourseAliases)
+		if err := edit(aliases); err != nil {
+			return err
+		}
+		return tx.Model(&models.User{}).Where("id = ?", userID).Update("course_aliases", coursealias.ToJSON(aliases)).Error
+	})
+	if errors.Is(err, errTooManyAliases) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		h.handleUserError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, courseAliasResponse{Aliases: aliases})
 }
 
 func (h *Handler) buildUserResponse(user *models.User) userResponse {
@@ -415,6 +469,8 @@ func (h *Handler) buildUserResponse(user *models.User) userResponse {
 		LMSLastSyncedAt:             user.LMSLastSyncedAt,
 		MoodleLastSyncedAt:          user.MoodleLastSyncedAt,
 		GoogleClassroomLastSyncedAt: user.GoogleLastSyncedAt,
+		MoodleSyncError:             user.MoodleSyncError,
+		GoogleSyncError:             user.GoogleSyncError,
 		CreatedAt:                   user.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
 	}
 }
@@ -496,7 +552,10 @@ type userResponse struct {
 	LMSLastSyncedAt             *time.Time        `json:"lms_last_synced_at"`
 	MoodleLastSyncedAt          *time.Time        `json:"moodle_last_synced_at"`
 	GoogleClassroomLastSyncedAt *time.Time        `json:"google_classroom_last_synced_at"`
-	CreatedAt                   string            `json:"created_at"`
+	// Why the last sync failed: "", "reauth_required" or "fetch_failed".
+	MoodleSyncError string `json:"moodle_sync_error"`
+	GoogleSyncError string `json:"google_classroom_sync_error"`
+	CreatedAt       string `json:"created_at"`
 }
 
 type courseAliasRequest struct {

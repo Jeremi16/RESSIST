@@ -1,13 +1,16 @@
 package apikey
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jeremi16/ressist-api/internal/config"
 	"github.com/jeremi16/ressist-api/internal/models"
+	"github.com/jeremi16/ressist-api/internal/shared/middleware"
 	"github.com/jeremi16/ressist-api/internal/testdb"
 	"github.com/jeremi16/ressist-api/internal/testhttp"
 )
@@ -32,7 +35,7 @@ func TestLifecycle(t *testing.T) {
 	}
 
 	for _, body := range []string{`{`, `{}`, `{"name":"  "}`, `{"name":"` + strings.Repeat("a", 65) + `"}`,
-		`{"name":"a","expires_in_days":0}`, `{"name":"a","expires_in_days":366}`} {
+		`{"name":"a","scopes":["admin"]}`, `{"name":"a","expires_in_days":0}`, `{"name":"a","expires_in_days":366}`} {
 		create(body).Expect(t, 400)
 	}
 	if res := create(`{"name":"a","expires_in_days":999}`); !strings.Contains(res.Body.String(), "(1-365)") {
@@ -57,7 +60,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	create(`{"name":"third"}`).Expect(t, 400)
 
-	claims, err := svc.ValidateApiKey(" " + raw + " ")
+	claims, err := svc.ValidateApiKey(t.Context(), " "+raw+" ")
 	if err != nil || claims.Subject != user.ID {
 		t.Fatalf("claims=%+v err=%v", claims, err)
 	}
@@ -85,7 +88,7 @@ func TestLifecycle(t *testing.T) {
 	if a, b := del(user.ID, id), del(user.ID, id); a != 200 || b != 200 {
 		t.Errorf("revoke = %d, again = %d", a, b)
 	}
-	if _, err := svc.ValidateApiKey(raw); !errors.Is(err, ErrRevoked) {
+	if _, err := svc.ValidateApiKey(t.Context(), raw); !errors.Is(err, ErrRevoked) {
 		t.Errorf("err = %v", err)
 	}
 	create(`{"name":"slot is free again"}`).Expect(t, 201)
@@ -106,8 +109,63 @@ func TestValidateRejects(t *testing.T) {
 		t.Fatal(err)
 	}
 	for raw, want := range map[string]error{"": ErrNotFound, "nope": ErrNotFound, "old": ErrExpired} {
-		if _, err := svc.ValidateApiKey(raw); !errors.Is(err, want) {
+		if _, err := svc.ValidateApiKey(t.Context(), raw); !errors.Is(err, want) || !errors.Is(err, middleware.ErrInvalidAPIKey) {
 			t.Errorf("%q: %v, want %v", raw, err, want)
 		}
+	}
+}
+
+func TestScopesAreStoredAndLegacyKeysKeepAccess(t *testing.T) {
+	db := testdb.New(t)
+	svc := NewService(db, &config.Config{})
+	h := NewHandler(svc)
+	user := testdb.User(t, db, nil)
+	for body, want := range map[string]string{
+		`{"name":"a"}`:                                       `["read"]`,
+		`{"name":"b","scopes":[]}`:                           `["read"]`,
+		`{"name":"c","scopes":["sync","read","sync"]}`:       `["read","sync"]`,
+		`{"name":"d","scopes":["read","assignments:write"]}`: `["assignments:write","read"]`,
+	} {
+		res := testhttp.Call(t, h.Create, "", "POST /k", user.ID, body).Expect(t, 201)
+		if res.JSON["scopes"] != want {
+			t.Errorf("%s: scopes = %v", body, res.JSON["scopes"])
+		}
+		claims, err := svc.ValidateApiKey(t.Context(), res.JSON["api_key"].(string))
+		if err != nil || len(claims.Scopes) == 0 {
+			t.Errorf("%s: claims = %+v, %v", body, claims, err)
+		}
+	}
+	legacy := models.ApiKey{UserID: user.ID, Name: "old", KeyHash: hashKey("legacy"), Scopes: "[]"}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if claims, err := svc.ValidateApiKey(t.Context(), "legacy"); err != nil || claims.Scopes != nil {
+		t.Errorf("legacy claims = %+v, %v", claims, err)
+	}
+}
+
+func TestConcurrentCreateRespectsTheLimit(t *testing.T) {
+	db := testdb.New(t)
+	svc := NewService(db, &config.Config{ApiKeyMaxPerUser: 2})
+	user := testdb.User(t, db, nil)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { _, _, _ = svc.Create(t.Context(), user.ID, "k", nil) })
+	}
+	wg.Wait()
+	var count int64
+	db.Model(&models.ApiKey{}).Count(&count)
+	if count != 2 {
+		t.Errorf("%d keys, want 2", count)
+	}
+}
+
+func TestDatabaseFailureIsNotAnInvalidKey(t *testing.T) {
+	db := testdb.New(t)
+	svc := NewService(db, &config.Config{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := svc.ValidateApiKey(ctx, "k"); err == nil || errors.Is(err, middleware.ErrInvalidAPIKey) {
+		t.Errorf("err = %v", err)
 	}
 }

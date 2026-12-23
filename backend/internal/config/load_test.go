@@ -13,7 +13,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Port != "8080" || !cfg.AutoMigrate || cfg.CookieSecure || cfg.LMSSyncCron != "0 7 * * *" ||
+	if cfg.Port != "8080" || !cfg.AutoMigrate || cfg.CookieSecure || cfg.LMSSyncCron != "*/15 * * * *" || cfg.LMSSyncIntervalHours != 6 ||
 		cfg.AllowedEmailDomain != "student.itera.ac.id" || cfg.RefreshReuseGraceSeconds != 30 {
 		t.Errorf("cfg = %+v", cfg)
 	}

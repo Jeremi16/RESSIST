@@ -13,7 +13,9 @@ import (
 
 	"github.com/jeremi16/ressist-api/internal/config"
 	"github.com/jeremi16/ressist-api/internal/models"
+	"github.com/jeremi16/ressist-api/internal/pkg/secretbox"
 	"github.com/jeremi16/ressist-api/internal/testdb"
+	"golang.org/x/oauth2"
 )
 
 // fakeGoogle answers Classroom and OAuth calls without a network.
@@ -287,8 +289,8 @@ func TestEnsureGoogleAccessToken(t *testing.T) {
 	}
 
 	status, body = 400, `{"error":"invalid_grant"}`
-	if _, err := c.EnsureGoogleAccessToken(ctx, user(str("old"), str("refresh"), &past)); err == nil {
-		t.Error("revoked grant must fail")
+	if _, err := c.EnsureGoogleAccessToken(ctx, user(str("old"), str("refresh"), &past)); !errors.Is(err, ErrReauthRequired) {
+		t.Errorf("revoked grant: %v", err)
 	}
 
 	c.cfg = &config.Config{}
@@ -309,5 +311,40 @@ func TestFetchClassroomAssignmentsWithoutCourses(t *testing.T) {
 	c.http.Transport = fakeGoogle(func(*http.Request) (int, string) { return 401, "expired" })
 	if _, err := c.FetchGoogleClassroomAssignments(context.Background(), user); err == nil || !strings.Contains(err.Error(), "status=401") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUpdateGoogleTokensEncryptedAndGuarded(t *testing.T) {
+	if err := secretbox.Configure(strings.Repeat("ab", 32)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = secretbox.Configure("") })
+	db := testdb.New(t)
+	c := NewWithHTTPClient(db, &config.Config{}, nil)
+	old, refresh := "old", "refresh"
+	user := testdb.User(t, db, func(u *models.User) { u.GoogleAccessToken, u.GoogleRefreshToken = &old, &refresh })
+	stale := *user
+	ctx := context.Background()
+
+	if err := c.UpdateGoogleTokens(ctx, user, &oauth2.Token{AccessToken: "new", Expiry: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	var raw struct{ GoogleAccessToken, GoogleRefreshToken string }
+	db.Table("users").Where("id = ?", user.ID).Scan(&raw)
+	if !secretbox.IsSealed(raw.GoogleAccessToken) || !secretbox.IsSealed(raw.GoogleRefreshToken) {
+		t.Fatalf("stored in plain text: %+v", raw)
+	}
+	if u := testdb.Reload[models.User](t, db, user.ID); deref(u.GoogleAccessToken) != "new" || deref(u.GoogleRefreshToken) != "refresh" || u.GoogleTokenExpiry == nil {
+		t.Errorf("stored = %+v", u)
+	}
+
+	// A refresher that started from the old token adopts the newer one.
+	if err := c.UpdateGoogleTokens(ctx, &stale, &oauth2.Token{AccessToken: "loser"}); err != nil || deref(stale.GoogleAccessToken) != "new" {
+		t.Errorf("lost race: %q %v", deref(stale.GoogleAccessToken), err)
+	}
+	// Disconnecting during a refresh must not bring the account back.
+	db.Model(&models.User{}).Where("id = ?", user.ID).Update("google_access_token", nil)
+	if err := c.UpdateGoogleTokens(ctx, user, &oauth2.Token{AccessToken: "zombie"}); err == nil {
+		t.Error("a disconnected account must not get tokens")
 	}
 }

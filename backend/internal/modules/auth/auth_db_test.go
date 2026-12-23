@@ -359,25 +359,18 @@ func TestMe(t *testing.T) {
 
 type fakeLMS struct {
 	providers []string
-	records   map[string][]AssignmentRecord
-	errs      map[string]error
-	merged    int
+	outcome   sync.Outcome
+	running   bool
 }
 
 func (f *fakeLMS) GetEnabledProviders(*models.User) []string { return f.providers }
-func (f *fakeLMS) FetchProviderAssignments(_ context.Context, p string, _ *models.User) ([]AssignmentRecord, error) {
-	return f.records[p], f.errs[p]
-}
-func (f *fakeLMS) MergeAvailableClassCodes(_ context.Context, _ string, r []AssignmentRecord) {
-	f.merged += len(r)
+func (f *fakeLMS) SyncUser(context.Context, *models.User, []string) (sync.Outcome, bool) {
+	return f.outcome, !f.running
 }
 
 func TestSyncAfterLogin(t *testing.T) {
 	db, h, _ := setup(t)
 	call := func(id string) testhttp.Response { return testhttp.Call(t, h.SyncAfterLogin, "", "POST /sync", id, "") }
-	rec := func(id string) AssignmentRecord {
-		return AssignmentRecord{ExternalID: id, Title: id, Course: "C", Deadline: time.Now().Add(time.Hour)}
-	}
 	user := testdb.User(t, db, nil)
 
 	call("").Expect(t, 401)
@@ -391,24 +384,21 @@ func TestSyncAfterLogin(t *testing.T) {
 	}
 
 	lms.providers = []string{"moodle", "google_classroom"}
-	lms.errs = map[string]error{"moodle": errors.New("down"), "google_classroom": errors.New("down")}
 	if res := call(user.ID).Expect(t, 200); res.JSON["synced"] != false || res.JSON["message"] != "sync_failed" {
 		t.Errorf("all providers failed: %v", res.JSON)
 	}
-	if u := testdb.Reload[models.User](t, db, user.ID); u.LMSLastSyncedAt != nil {
-		t.Error("a failed sync must not start the cooldown")
+	lms.running = true
+	if res := call(user.ID).Expect(t, 200); res.JSON["synced"] != false || res.JSON["in_progress"] != true || res.JSON["message"] != "sync_in_progress" {
+		t.Errorf("still running: %v", res.JSON)
 	}
-
-	partial := &sync.PartialFetchError{Assignments: []AssignmentRecord{rec("g1")}, FailedCourses: []string{"x"}, Err: errors.New("one course")}
-	lms.errs = map[string]error{"moodle": errors.New("down"), "google_classroom": partial}
+	lms.running = false
+	lms.outcome = sync.Outcome{Succeeded: 1, TotalEvents: 2, Created: []sync.NewAssignmentInfo{{Title: "T", Course: "C", Source: "moodle"}}}
 	res := call(user.ID).Expect(t, 200)
-	if res.JSON["synced"] != true || res.JSON["totalEvents"] != 1.0 || res.JSON["newAssignmentsCount"] != 1.0 || lms.merged != 1 {
-		t.Errorf("partial: %v merged=%d", res.JSON, lms.merged)
+	if res.JSON["synced"] != true || res.JSON["totalEvents"] != 2.0 || res.JSON["newAssignmentsCount"] != 1.0 ||
+		res.JSON["newAssignments"].([]any)[0].(map[string]any)["title"] != "T" {
+		t.Errorf("synced: %v", res.JSON)
 	}
-	u := testdb.Reload[models.User](t, db, user.ID)
-	if u.LMSLastSyncedAt == nil || u.GoogleLastSyncedAt == nil || u.MoodleLastSyncedAt != nil {
-		t.Errorf("timestamps = %+v", u)
-	}
+	db.Model(user).Update("lms_last_synced_at", time.Now())
 	if res := call(user.ID).Expect(t, 429); res.Header().Get("Retry-After") == "" {
 		t.Error("Retry-After missing")
 	}

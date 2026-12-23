@@ -41,7 +41,7 @@ jobs:
     # Test yang butuh database (backend) dilewati bila URL ini kosong.
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:16-alpine # sama dengan docker-compose.yml
         env:
           POSTGRES_USER: test
           POSTGRES_DB: ressist
@@ -53,6 +53,8 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgresql://test@127.0.0.1:5432/ressist?sslmode=disable
+      # Database terpisah: test migrasi menghapus schema public.
+      MIGRATION_TEST_DATABASE_URL: postgresql://test@127.0.0.1:5432/migtest?sslmode=disable
     defaults:
       run:
         working-directory: ./${{ matrix.module }}
@@ -66,16 +68,32 @@ jobs:
           go-version-file: ./${{ matrix.module }}/go.mod
           cache-dependency-path: ./${{ matrix.module }}/go.sum
 
+      - name: gofmt
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            echo "Jalankan gofmt -w pada:"
+            echo "$files"
+            exit 1
+          fi
+
       - name: go build
         run: go build ./...
 
       - name: go vet
         run: go vet ./...
 
+      - name: Create migration test database
+        if: matrix.module == 'backend'
+        run: psql -h 127.0.0.1 -U test -d ressist -c "CREATE DATABASE migtest"
+
       # -race: limiter & klaim sync memakai state bersama — race detector menangkap
       # regresi konkurensi yang lolos di `go test` biasa.
       - name: go test -race
         run: go test -race ./...
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   build-backend:
     name: build backend (ressist-api)

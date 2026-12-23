@@ -16,7 +16,7 @@ Tanggung jawab: listing tugas penuh (tanpa window deadline) dengan filter in-mem
 | Method | Path | Middleware | Handler | Deskripsi |
 |--------|------|------------|---------|-----------|
 | `GET` | `/v1/assignments` | `BotOrAPIKeyOrJWT + ApiKeyRateLimit` | `GetAssignments` | List tugas terfilter, deadline ASC. Support `X-Bot-Token + X-Act-As-User`, `X-API-Key`, atau `Bearer` |
-| `POST` | `/v1/assignments/complete` | `BotOrAccessToken` | `CompleteAssignment` | Body `{assignment_id}` → `UPDATE events SET completed=true, completed_at=now WHERE id=? AND user_id=?` |
+| `POST` | `/v1/assignments/complete` | `BotOrAPIKeyOrJWT` + `RequireScope(assignments:write)` | `CompleteAssignment` | Body `{assignment_id}` → `UPDATE events SET completed=true, completed_at=now WHERE id=? AND user_id=?` |
 
 ### GetAssignments Detail
 

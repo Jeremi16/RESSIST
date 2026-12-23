@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"crypto/sha256"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +12,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/time/rate"
 )
+
+// maxVisitors bounds the memory of one limiter. Past it an arbitrary bucket is
+// dropped, which at worst gives that caller a fresh budget.
+const maxVisitors = 50_000
 
 type visitor struct {
 	limiter  *rate.Limiter
@@ -35,7 +41,9 @@ func newIPRateLimiter(limit rate.Limit, burst int, ttl time.Duration) *ipRateLim
 	}
 }
 
-func (l *ipRateLimiter) allow(ip string) bool {
+// allow takes one token for key. When there is none it returns the number of
+// seconds until the next one.
+func (l *ipRateLimiter) allow(ip string) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -51,6 +59,12 @@ func (l *ipRateLimiter) allow(ip string) bool {
 
 	v, ok := l.visitors[ip]
 	if !ok {
+		if len(l.visitors) >= maxVisitors {
+			for key := range l.visitors {
+				delete(l.visitors, key)
+				break
+			}
+		}
 		v = &visitor{
 			limiter:  rate.NewLimiter(l.limit, l.burst),
 			lastSeen: now,
@@ -59,7 +73,12 @@ func (l *ipRateLimiter) allow(ip string) bool {
 	}
 	v.lastSeen = now
 
-	return v.limiter.Allow()
+	reservation := v.limiter.ReserveN(now, 1)
+	if delay := reservation.DelayFrom(now); delay > 0 {
+		reservation.CancelAt(now)
+		return false, int(math.Ceil(delay.Seconds()))
+	}
+	return true, 0
 }
 
 func AuthRateLimit(perMinute int, burst int) gin.HandlerFunc {
@@ -73,15 +92,13 @@ func AuthRateLimit(perMinute int, burst int) gin.HandlerFunc {
 	limiter := newIPRateLimiter(rate.Every(time.Minute/time.Duration(perMinute)), burst, 15*time.Minute)
 
 	return func(c *gin.Context) {
-		if limiter.allow(c.ClientIP()) {
+		allowed, retryAfter := limiter.allow(c.ClientIP())
+		if allowed {
 			c.Next()
 			return
 		}
 
-		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-			"error":      "too many requests",
-			"request_id": GetRequestID(c),
-		})
+		rejectTooManyRequests(c, retryAfter)
 	}
 }
 
@@ -119,14 +136,12 @@ func ApiKeyRateLimit(perMinute int, burst int) gin.HandlerFunc {
 				bucket = "apikey:" + key
 			}
 		}
-		if limiter.allow(bucket) {
+		allowed, retryAfter := limiter.allow(bucket)
+		if allowed {
 			c.Next()
 			return
 		}
-		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-			"error":      "too many requests",
-			"request_id": GetRequestID(c),
-		})
+		rejectTooManyRequests(c, retryAfter)
 	}
 }
 
@@ -161,11 +176,12 @@ func IPRateLimit(perMinute int, burst int) gin.HandlerFunc {
 	limiter := newIPRateLimiter(rate.Every(time.Minute/time.Duration(perMinute)), burst, 15*time.Minute)
 
 	return func(c *gin.Context) {
-		if limiter.allow(c.ClientIP()) {
+		allowed, retryAfter := limiter.allow(c.ClientIP())
+		if allowed {
 			c.Next()
 			return
 		}
-		rejectTooManyRequests(c, 0)
+		rejectTooManyRequests(c, retryAfter)
 	}
 }
 
@@ -190,11 +206,46 @@ func PrincipalRateLimit(perMinute int, burst int) gin.HandlerFunc {
 		if userID, ok := AuthenticatedUserID(c); ok && strings.TrimSpace(userID) != "" {
 			bucket = "u:" + userID
 		}
-		if limiter.allow(bucket) {
+		allowed, retryAfter := limiter.allow(bucket)
+		if allowed {
 			c.Next()
 			return
 		}
-		rejectTooManyRequests(c, 0)
+		rejectTooManyRequests(c, retryAfter)
+	}
+}
+
+// RefreshRateLimit buckets by the refresh token presented in the cookie or the
+// X-Refresh-Token header. The web BFF refreshes for all its users from a few
+// addresses, so the strict per-IP budget made them lock each other out. A
+// request without either goes through withoutToken.
+//
+// Run a per-IP limiter first: a new made-up token always gets a new bucket.
+func RefreshRateLimit(cookieName string, perMinute int, burst int, withoutToken gin.HandlerFunc) gin.HandlerFunc {
+	if perMinute <= 0 {
+		perMinute = 30
+	}
+	if burst <= 0 {
+		burst = 10
+	}
+	limiter := newIPRateLimiter(rate.Every(time.Minute/time.Duration(perMinute)), burst, 15*time.Minute)
+
+	return func(c *gin.Context) {
+		token, _ := c.Cookie(cookieName)
+		if token == "" {
+			token = strings.TrimSpace(c.GetHeader("X-Refresh-Token"))
+		}
+		if token == "" {
+			withoutToken(c)
+			return
+		}
+		hash := sha256.Sum256([]byte(token))
+		allowed, retryAfter := limiter.allow(string(hash[:]))
+		if allowed {
+			c.Next()
+			return
+		}
+		rejectTooManyRequests(c, retryAfter)
 	}
 }
 

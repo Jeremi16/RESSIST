@@ -2,6 +2,8 @@ package retention
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -63,57 +65,83 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// PruneOnce deletes completed/missed events older than the retention window.
+// refreshTokenGrace keeps expired refresh tokens a little longer, so a late
+// client still gets "expired" rather than "invalid".
+const refreshTokenGrace = 7 * 24 * time.Hour
+
+// PruneOnce deletes old events and expired refresh tokens. A failure of one
+// does not skip the other.
+func (s *Scheduler) PruneOnce(ctx context.Context) error {
+	return errors.Join(s.pruneEvents(ctx), s.pruneRefreshTokens(ctx))
+}
+
+// pruneRefreshTokens deletes tokens that expired. Every refresh adds a row.
+// Revoked ones stay until they expire: reuse detection needs them.
+func (s *Scheduler) pruneRefreshTokens(ctx context.Context) error {
+	cutoff := time.Now().UTC().Add(-refreshTokenGrace)
+	total, err := s.pruneBatches(ctx, &models.RefreshToken{}, func(db *gorm.DB) *gorm.DB {
+		return db.Where("expires_at < ?", cutoff)
+	})
+	if total > 0 {
+		log.Printf("[retention] pruned %d expired refresh tokens", total)
+	}
+	if err != nil {
+		return fmt.Errorf("prune refresh tokens: %w", err)
+	}
+	return nil
+}
+
+// pruneEvents deletes completed/missed events older than the retention window.
 //
 // Pending rows are deliberately never deleted: they are the user's live
 // to-do list, and a task with a deadline 100 days ago that was never marked
 // done is still something the user may care about.
-func (s *Scheduler) PruneOnce(ctx context.Context) error {
+func (s *Scheduler) pruneEvents(ctx context.Context) error {
 	days := s.cfg.RetentionDays
 	if days <= 0 {
 		days = 90
 	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -days)
+	total, err := s.pruneBatches(ctx, &models.Event{}, func(db *gorm.DB) *gorm.DB {
+		return db.Where("deadline < ?", cutoff).
+			Where("(status IN ? OR completed = ?)", []string{"completed", "missed"}, true)
+	})
+	if total > 0 {
+		log.Printf("[retention] pruned %d events older than %s", total, cutoff.Format(time.RFC3339))
+	}
+	if err != nil {
+		return fmt.Errorf("prune events: %w", err)
+	}
+	return nil
+}
+
+// pruneBatches deletes the rows of model selected by match in bounded batches
+// and returns how many it deleted, also on error.
+func (s *Scheduler) pruneBatches(ctx context.Context, model interface{}, match func(*gorm.DB) *gorm.DB) (int64, error) {
 	batch := s.cfg.BatchSize
 	if batch <= 0 {
 		batch = 5000
 	}
-
-	cutoff := time.Now().UTC().AddDate(0, 0, -days)
-	total := int64(0)
-
+	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return total, err
 		}
-
-		// Delete in bounded batches. Selecting the ids first keeps the DELETE
-		// statement small and portable across drivers.
+		// Selecting the ids first keeps the DELETE statement small.
 		var ids []string
-		if err := s.db.WithContext(ctx).
-			Model(&models.Event{}).
-			Where("deadline < ?", cutoff).
-			Where("(status IN ? OR completed = ?)", []string{"completed", "missed"}, true).
-			Limit(batch).
-			Pluck("id", &ids).Error; err != nil {
-			return err
+		if err := match(s.db.WithContext(ctx).Model(model)).Limit(batch).Pluck("id", &ids).Error; err != nil {
+			return total, err
 		}
 		if len(ids) == 0 {
-			break
+			return total, nil
 		}
-
-		res := s.db.WithContext(ctx).Where("id IN ?", ids).Delete(&models.Event{})
+		res := s.db.WithContext(ctx).Where("id IN ?", ids).Delete(model)
 		if res.Error != nil {
-			return res.Error
+			return total, res.Error
 		}
 		total += res.RowsAffected
-
 		if len(ids) < batch {
-			break
+			return total, nil
 		}
 	}
-
-	if total > 0 {
-		log.Printf("[retention] pruned %d events older than %s", total, cutoff.Format(time.RFC3339))
-	}
-	return nil
 }

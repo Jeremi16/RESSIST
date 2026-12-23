@@ -88,8 +88,9 @@ func New(
 	r.Use(noStoreForCredentialedResponses())
 	r.Use(middleware.TimeoutContext(cfg.RequestTimeoutSeconds))
 	r.Use(middleware.JSONAccessLogger())
-	r.Use(gin.Recovery())
+	// Outside Recovery, so a panic is counted as the 500 the client gets.
 	r.Use(middleware.HTTPMetrics())
+	r.Use(gin.Recovery())
 	// Custom-scheme origins (e.g. native WebView) cannot go into
 	// AllowOrigins (gin-contrib/cors panics) — match them via AllowOriginFunc.
 	customOriginSet := make(map[string]struct{}, len(cfg.AllowedCustomOrigins))
@@ -153,18 +154,20 @@ func New(
 	preAuthRateLimit := middleware.IPRateLimit(cfg.PreAuthRateLimitPerMinute, cfg.PreAuthRateLimitBurst)
 	// Per-principal budget for endpoints that trigger a full LMS fan-out.
 	syncRateLimit := middleware.PrincipalRateLimit(cfg.SyncRateLimitPerMinute, cfg.SyncRateLimitBurst)
+	refreshRateLimit := middleware.RefreshRateLimit("refresh_token", cfg.AuthRateLimitPerMinute, cfg.AuthRateLimitBurst, authRateLimit)
+	limits := authLimits{strict: authRateLimit, perIP: preAuthRateLimit, refresh: refreshRateLimit, sync: syncRateLimit}
 	tokenParser := authModule.TokenService
 
 	// Legacy auth group
 	legacyAuthGroup := r.Group("/auth")
-	registerAuthRoutes(legacyAuthGroup, authModule.Handler, tokenParser, authRateLimit, syncRateLimit)
+	registerAuthRoutes(legacyAuthGroup, authModule.Handler, tokenParser, limits)
 
 	v1 := r.Group("/v1")
 	v1.GET("/openapi.json", func(c *gin.Context) {
 		c.Data(http.StatusOK, "application/json; charset=utf-8", docs.OpenAPI)
 	})
 	v1AuthGroup := v1.Group("/auth")
-	registerAuthRoutes(v1AuthGroup, authModule.Handler, tokenParser, authRateLimit, syncRateLimit)
+	registerAuthRoutes(v1AuthGroup, authModule.Handler, tokenParser, limits)
 
 	// API Keys management (JWT only — create/list/revoke via website)
 	if apiKeyModule != nil {
@@ -174,12 +177,15 @@ func New(
 
 	// External read API — supports X-API-Key OR JWT (for programmatic access without website)
 	apiKeyValidator := apiKeyModule.Service
+	readScope := middleware.RequireScope(middleware.ScopeRead)
+	syncScope := middleware.RequireScope(middleware.ScopeSync)
 	apiKeyRateLimit := middleware.ApiKeyRateLimit(cfg.ApiKeyRateLimitPerMinute, cfg.ApiKeyRateLimitBurst)
 
 	// User — GET allows API key, mutations JWT only
 	userGroup := v1.Group("/user")
-	userGroup.GET("", preAuthRateLimit, middleware.APIKeyOrJWT(tokenParser, apiKeyValidator), apiKeyRateLimit, userModule.Handler.GetCurrentUser)
+	userGroup.GET("", preAuthRateLimit, middleware.APIKeyOrJWT(tokenParser, apiKeyValidator), apiKeyRateLimit, readScope, userModule.Handler.GetCurrentUser)
 	userGroup.PUT("", middleware.AccessToken(tokenParser), userModule.Handler.UpdateCurrentUser)
+	userGroup.DELETE("", authRateLimit, middleware.AccessToken(tokenParser), userModule.Handler.DeleteCurrentUser)
 	userGroup.POST("/google/disconnect", middleware.AccessToken(tokenParser), userModule.Handler.DisconnectGoogleClassroom)
 	userGroup.GET("/course-aliases", middleware.AccessToken(tokenParser), userModule.Handler.GetCourseAliases)
 	userGroup.POST("/course-aliases", middleware.AccessToken(tokenParser), userModule.Handler.AddCourseAlias)
@@ -189,14 +195,19 @@ func New(
 	// Calendar
 	calendarGroup := v1.Group("/calendar")
 	calendarGroup.Use(preAuthRateLimit, middleware.APIKeyOrJWT(tokenParser, apiKeyValidator), apiKeyRateLimit)
-	calendarGroup.GET("/preview", calendarModule.Handler.GetPreview)
-	calendarGroup.GET("/raw", calendarModule.Handler.GetRaw)
-	calendarGroup.POST("/test", calendarModule.Handler.TestPreview)
+	calendarGroup.GET("/preview", readScope, func(c *gin.Context) {
+		// A forced preview fetches from the LMS like any other sync.
+		if c.Query("force") == "true" {
+			syncScope(c)
+		}
+	}, calendarModule.Handler.GetPreview)
+	calendarGroup.GET("/raw", readScope, calendarModule.Handler.GetRaw)
+	calendarGroup.POST("/test", syncScope, calendarModule.Handler.TestPreview)
 
 	// Courses
 	courseGroup := v1.Group("/courses")
 	courseGroup.Use(preAuthRateLimit, middleware.APIKeyOrJWT(tokenParser, apiKeyValidator), apiKeyRateLimit)
-	courseGroup.GET("", courseModule.Handler.GetAllCourses)
+	courseGroup.GET("", readScope, courseModule.Handler.GetAllCourses)
 
 	// Service-to-service endpoints for standalone ressist-bot (100% via API).
 	// Guarded by X-Bot-Token. No JWT needed. Bot impersonates users via
@@ -223,9 +234,10 @@ func New(
 	}
 
 	// Assignments — GET via API key / JWT / bot service, complete via JWT / bot service
+	// or an API key with assignments:write
 	assignmentGroup := v1.Group("/assignments")
-	assignmentGroup.GET("", middleware.ExceptBot(cfg.BotServiceToken, preAuthRateLimit), middleware.BotOrAPIKeyOrJWT(tokenParser, apiKeyValidator, cfg.BotServiceToken), apiKeyRateLimit, assignmentModule.Handler.GetAssignments)
-	assignmentGroup.POST("/complete", middleware.BotOrAccessToken(tokenParser, cfg.BotServiceToken), assignmentModule.Handler.CompleteAssignment)
+	assignmentGroup.GET("", middleware.ExceptBot(cfg.BotServiceToken, preAuthRateLimit), middleware.BotOrAPIKeyOrJWT(tokenParser, apiKeyValidator, cfg.BotServiceToken), apiKeyRateLimit, readScope, assignmentModule.Handler.GetAssignments)
+	assignmentGroup.POST("/complete", middleware.ExceptBot(cfg.BotServiceToken, preAuthRateLimit), middleware.BotOrAPIKeyOrJWT(tokenParser, apiKeyValidator, cfg.BotServiceToken), apiKeyRateLimit, middleware.RequireScope(middleware.ScopeAssignmentsWrite), assignmentModule.Handler.CompleteAssignment)
 
 	// Cheap terminal 404. Keeping this explicit means unmatched requests do
 	// not fall through to a full handler chain, and the metrics middleware
@@ -237,14 +249,20 @@ func New(
 	return r
 }
 
-func registerAuthRoutes(group *gin.RouterGroup, h *auth.Handler, parser middleware.TokenParser, authRateLimit gin.HandlerFunc, syncRateLimit gin.HandlerFunc) {
-	group.GET("/google/login", authRateLimit, h.GoogleLogin)
-	group.GET("/google/callback", authRateLimit, h.GoogleCallback)
-	group.POST("/google/native", authRateLimit, h.GoogleNative)
-	group.POST("/refresh", authRateLimit, h.Refresh)
-	group.POST("/logout", authRateLimit, h.Logout)
+// authLimits are the limiters of the auth routes. Both groups share them, so
+// using the legacy paths does not double a budget.
+type authLimits struct {
+	strict, perIP, refresh, sync gin.HandlerFunc
+}
+
+func registerAuthRoutes(group *gin.RouterGroup, h *auth.Handler, parser middleware.TokenParser, limits authLimits) {
+	group.GET("/google/login", limits.strict, h.GoogleLogin)
+	group.GET("/google/callback", limits.strict, h.GoogleCallback)
+	group.POST("/google/native", limits.strict, h.GoogleNative)
+	group.POST("/refresh", limits.perIP, limits.refresh, h.Refresh)
+	group.POST("/logout", limits.perIP, limits.refresh, h.Logout)
 	group.GET("/me", middleware.AccessToken(parser), h.Me)
 	// /sync fans out to every enrolled course upstream. It previously had no
 	// limiter at all, so one client could drive unbounded outbound traffic.
-	group.POST("/sync", middleware.AccessToken(parser), syncRateLimit, h.SyncAfterLogin)
+	group.POST("/sync", middleware.AccessToken(parser), limits.sync, h.SyncAfterLogin)
 }
