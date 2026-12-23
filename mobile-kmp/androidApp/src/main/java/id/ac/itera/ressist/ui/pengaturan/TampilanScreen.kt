@@ -29,6 +29,7 @@ import id.ac.itera.ressist.ui.common.RessistCard
 import id.ac.itera.ressist.ui.common.RessistHeader
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import id.ac.itera.ressist.ui.common.screenPadding
 
 /** Pengaturan tampilan: mode gelap/terang, hitam pekat, ukuran teks. */
 @Composable
@@ -44,7 +45,7 @@ fun TampilanScreen(onBack: () -> Unit, modifier: Modifier = Modifier, prefs: The
             navigateUp = onBack,
         )
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             RessistCard {

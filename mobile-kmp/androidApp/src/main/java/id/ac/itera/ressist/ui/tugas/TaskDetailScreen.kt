@@ -9,14 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,13 +37,14 @@ import id.ac.itera.ressist.ui.common.PrimaryPillButton
 import id.ac.itera.ressist.ui.common.RessistCard
 import id.ac.itera.ressist.ui.common.RessistHeader
 import id.ac.itera.ressist.ui.common.RessistIcons
-import id.ac.itera.ressist.ui.common.RessistRed
 import id.ac.itera.ressist.ui.common.SecondaryPillButton
 import id.ac.itera.ressist.ui.common.StatusPill
 import id.ac.itera.ressist.ui.common.formatId
 import kotlin.time.Clock
 import kotlin.time.Instant
 import org.koin.androidx.compose.koinViewModel
+import id.ac.itera.ressist.ui.common.screenPadding
+import id.ac.itera.ressist.ui.common.RessistSnackbar
 
 @Composable
 fun TaskDetailScreen(
@@ -77,7 +74,7 @@ fun TaskDetailScreen(
             )
             else -> Box(Modifier.fillMaxSize()) {
                 TaskDetailContent(task, state.completing, viewModel::complete)
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+                RessistSnackbar(snackbar)
             }
         }
     }
@@ -90,7 +87,7 @@ private fun TaskDetailContent(task: Assignment, completing: Boolean, onComplete:
     val overdue = !task.completed && !noDeadline && task.deadline < now
     val uriHandler = LocalUriHandler.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
@@ -100,33 +97,40 @@ private fun TaskDetailContent(task: Assignment, completing: Boolean, onComplete:
             lineHeight = 28.sp,
             letterSpacing = (-0.25).sp,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            task.course?.let { CoursePill(it) }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            task.course?.let { CoursePill(it, Modifier.weight(1f, fill = false)) }
             when {
                 task.completed -> StatusPill(
                     "Selesai",
                     MaterialTheme.colorScheme.surfaceVariant,
                     MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                overdue -> StatusPill("Terlewat", RessistRed.copy(alpha = 0.12f), RessistRed)
+                overdue -> StatusPill("Terlewat", MaterialTheme.colorScheme.error.copy(alpha = 0.14f), MaterialTheme.colorScheme.error)
             }
         }
         RessistCard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DetailRow(
                     label = "Deadline",
-                    value = if (noDeadline) "Tanpa deadline"
-                    else "${task.deadline.formatId()} (${formatTimeRemainingId(task.deadline, now)})",
+                    value = when {
+                        noDeadline -> "Tanpa deadline"
+                        // Sisa/lewat waktu tidak relevan lagi untuk tugas selesai.
+                        task.completed -> task.deadline.formatId()
+                        else -> "${task.deadline.formatId()}\n${formatTimeRemainingId(task.deadline, now)}"
+                    },
                     highlight = overdue,
                 )
                 task.classCode?.let {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     DetailRow("Kelas", it)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 DetailRow("Sumber", if (task.isReadOnly) "Google Classroom" else (task.source ?: "LMS"))
                 task.completedAt?.let {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     DetailRow("Diselesaikan", it.formatId())
                 }
             }
@@ -139,8 +143,10 @@ private fun TaskDetailContent(task: Assignment, completing: Boolean, onComplete:
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                SelectionContainer {
-                    Text(task.description!!, fontSize = 14.sp, lineHeight = 20.sp)
+                RessistCard {
+                    SelectionContainer {
+                        Text(task.description!!, fontSize = 14.sp, lineHeight = 20.sp)
+                    }
                 }
             }
         }
@@ -171,14 +177,6 @@ private fun DetailRow(label: String, value: String, highlight: Boolean = false) 
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        if (label == "Deadline") {
-            Icon(
-                painterResource(RessistIcons.Schedule),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp).padding(top = 2.dp),
-                tint = if (highlight) RessistRed else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         Text(
             label,
             fontSize = 13.sp,
@@ -189,7 +187,7 @@ private fun DetailRow(label: String, value: String, highlight: Boolean = false) 
             value,
             fontSize = 13.sp,
             fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (highlight) RessistRed else MaterialTheme.colorScheme.onSurface,
+            color = if (highlight) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(0.65f),
         )
     }

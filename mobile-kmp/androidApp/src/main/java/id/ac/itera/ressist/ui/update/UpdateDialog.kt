@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import id.ac.itera.ressist.data.repository.AppRelease
+import androidx.compose.material3.ButtonDefaults
+import id.ac.itera.ressist.ui.theme.RessistTheme
 
 /**
  * Dialog versi baru (tiru Mihon NewUpdateScreen): changelog + aksi.
@@ -85,19 +87,19 @@ fun UpdateDialog(
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
                     },
-                    modifier = Modifier.padding(0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = RessistTheme.colors.onTint),
                 ) {
                     Text("Buka di browser")
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onUpdate, enabled = !downloading) {
+            TextButton(onClick = onUpdate, enabled = !downloading, colors = ButtonDefaults.textButtonColors(contentColor = RessistTheme.colors.onTint)) {
                 Text(if (downloadDone) "Install" else "Update Sekarang")
             }
         },
         dismissButton = {
-            TextButton(onClick = onLater, enabled = !downloading) { Text("Nanti") }
+            TextButton(onClick = onLater, enabled = !downloading, colors = ButtonDefaults.textButtonColors(contentColor = RessistTheme.colors.onTint)) { Text("Nanti") }
         },
     )
 }

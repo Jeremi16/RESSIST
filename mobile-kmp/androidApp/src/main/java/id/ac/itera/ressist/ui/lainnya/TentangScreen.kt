@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +33,12 @@ import id.ac.itera.ressist.ui.common.RessistHeader
 import id.ac.itera.ressist.ui.common.RessistIcons
 import id.ac.itera.ressist.ui.update.UpdateViewModel
 import org.koin.androidx.compose.koinViewModel
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
+import id.ac.itera.ressist.ui.common.glass
+import id.ac.itera.ressist.ui.common.screenPadding
+import androidx.compose.foundation.layout.Box
+import id.ac.itera.ressist.ui.common.RessistSnackbar
 
 private const val WEB_CHANGELOG_URL = "https://ressist.web.id/change-log"
 
@@ -59,52 +63,57 @@ fun TentangScreen(
     }
     Column(modifier.fillMaxSize()) {
         RessistHeader(title = "Tentang", navigateUp = onBack)
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        ) {
-            Image(
-                painterResource(RessistIcons.LogoMark),
-                contentDescription = "Logo Ressist",
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-                    .padding(vertical = 48.dp).size(96.dp),
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f))
-            TextRow(
-                title = "Versi",
-                subtitle = "Stabil ${BuildConfig.VERSION_NAME} (code ${updateViewModel.currentCode()})",
-                onClick = null,
-            )
-            TextRow(
-                title = "Cek Pembaruan",
-                subtitle = null,
-                onClick = updateViewModel::checkManual,
-                enabled = !updateState.checking && !updateState.downloading,
-                trailing = {
-                    if (updateState.checking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            strokeWidth = 3.dp,
-                        )
-                    }
-                },
-            )
-            TextRow(
-                title = "Yang Baru",
-                subtitle = null,
-                onClick = {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, WEB_CHANGELOG_URL.toUri())
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
+            ) {
+                Image(
+                    painterResource(RessistIcons.LogoMark),
+                    contentDescription = "Logo Ressist",
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                        .padding(vertical = 32.dp).size(96.dp),
+                )
+                Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp))) {
+                    TextRow(
+                        title = "Versi",
+                        subtitle = "Stabil ${BuildConfig.VERSION_NAME} (code ${updateViewModel.currentCode()})",
+                        onClick = null,
                     )
-                },
-            )
-            Text(
-                "© 2026 Ressist",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 24.dp),
-            )
-            SnackbarHost(snackbar)
+                    TextRow(
+                        title = "Cek Pembaruan",
+                        subtitle = null,
+                        onClick = updateViewModel::checkManual,
+                        enabled = !updateState.checking && !updateState.downloading,
+                        trailing = {
+                            if (updateState.checking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 3.dp,
+                                )
+                            }
+                        },
+                    )
+                    TextRow(
+                        title = "Yang Baru",
+                        subtitle = null,
+                        onClick = {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, WEB_CHANGELOG_URL.toUri())
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        },
+                    )
+                }
+                Text(
+                    "© 2026 Ressist\nIkon: Solar oleh 480 Design (CC BY 4.0)",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 24.dp),
+                )
+            }
+            RessistSnackbar(snackbar)
         }
     }
     // Catatan: dialog versi baru kini global di MainScaffold (AppNav) agar muncul
@@ -131,7 +140,7 @@ private fun TextRow(
                     Modifier
                 },
             )
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {

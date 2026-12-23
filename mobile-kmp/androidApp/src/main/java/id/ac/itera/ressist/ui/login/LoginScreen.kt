@@ -52,8 +52,14 @@ import id.ac.itera.ressist.ui.common.RessistIcons
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import id.ac.itera.ressist.ui.common.glass
+import id.ac.itera.ressist.ui.theme.RessistTheme
 
-/** Login ala onboarding: kolase ikon miring, judul tebal, tombol pill hitam. */
+/** Login ala onboarding: kolase ikon miring, judul tebal, tombol pill. */
 @Composable
 fun LoginScreen(
     onLoggedIn: (newAssignments: Int) -> Unit,
@@ -82,9 +88,7 @@ fun LoginScreen(
         }
     }
 
-    Box(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-    ) {
+    Box(Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -150,20 +154,34 @@ fun LoginScreen(
     }
 }
 
-/** null = ubin logo; accent = ubin hitam (primary). */
+/** null = ubin logo; accent = ubin gradien biru. */
 private data class HeroTile(@DrawableRes val icon: Int?, val accent: Boolean = false)
 
 private val HERO_ROWS = listOf(
-    listOf(HeroTile(RessistIcons.Book), HeroTile(RessistIcons.Schedule, accent = true), HeroTile(RessistIcons.School)),
-    listOf(HeroTile(RessistIcons.Notifications), HeroTile(null), HeroTile(RessistIcons.CalendarMonth)),
-    listOf(HeroTile(RessistIcons.CheckCircle, accent = true), HeroTile(RessistIcons.Assignment), HeroTile(RessistIcons.Book, accent = true)),
+    listOf(HeroTile(RessistIcons.DuoBook), HeroTile(RessistIcons.DuoSchedule, accent = true), HeroTile(RessistIcons.DuoSchool)),
+    listOf(HeroTile(RessistIcons.DuoNotifications), HeroTile(null), HeroTile(RessistIcons.DuoCalendar)),
+    listOf(HeroTile(RessistIcons.DuoCheckCircle, accent = true), HeroTile(RessistIcons.DuoAssignment), HeroTile(RessistIcons.DuoBook, accent = true)),
 )
 
 /** Grid ubin rounded yang dimiringkan dan melewati tepi, memudar ke latar. */
 @Composable
 private fun LoginHeroCollage(modifier: Modifier = Modifier) {
-    val bg = MaterialTheme.colorScheme.background
-    Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+    // Kolase dipudarkan lewat mask alpha agar gradien latar tetap terlihat.
+    val fade = Brush.verticalGradient(
+        0f to Color.Black.copy(alpha = 0.4f),
+        0.18f to Color.Black,
+        0.7f to Color.Black,
+        1f to Color.Transparent,
+    )
+    Box(
+        modifier.clipToBounds()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(fade, blendMode = BlendMode.DstIn)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             modifier = Modifier.wrapContentSize(unbounded = true).rotate(-12f),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -178,26 +196,17 @@ private fun LoginHeroCollage(modifier: Modifier = Modifier) {
                 }
             }
         }
-        // Pudar ke latar di bawah (area judul) dan tipis di atas (status bar).
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to bg.copy(alpha = 0.6f),
-                    0.18f to Color.Transparent,
-                    0.7f to Color.Transparent,
-                    1f to bg,
-                ),
-            ),
-        )
     }
 }
 
 @Composable
 private fun HeroTileView(tile: HeroTile) {
-    val scheme = MaterialTheme.colorScheme
-    val container = if (tile.accent) scheme.primary else scheme.surfaceVariant
+    val colors = RessistTheme.colors
+    val shape = RoundedCornerShape(32.dp)
     Box(
-        Modifier.requiredSize(150.dp).clip(RoundedCornerShape(32.dp)).background(container),
+        Modifier.requiredSize(150.dp).then(
+            if (tile.accent) Modifier.background(Brush.linearGradient(colors.hero), shape) else Modifier.glass(shape),
+        ),
         contentAlignment = Alignment.Center,
     ) {
         if (tile.icon == null) {
@@ -210,8 +219,8 @@ private fun HeroTileView(tile: HeroTile) {
             Icon(
                 painterResource(tile.icon),
                 contentDescription = null,
-                tint = if (tile.accent) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(56.dp).rotate(12f),
+                tint = if (tile.accent) colors.onHero else colors.onTint,
+                modifier = Modifier.size(64.dp).rotate(12f),
             )
         }
     }

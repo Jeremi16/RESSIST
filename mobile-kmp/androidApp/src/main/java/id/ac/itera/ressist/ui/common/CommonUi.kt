@@ -15,9 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlin.time.Clock
 import kotlin.time.Instant
-import kotlinx.datetime.number
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 
 @Composable
@@ -76,4 +77,33 @@ fun Instant.dayKey(): String {
         val dt = toLocalDateTime(TimeZone.currentSystemDefault())
         "%04d-%02d-%02d".format(dt.year, dt.month.number, dt.day)
     }.getOrElse { "9999-Tanpa-deadline" }
+}
+
+/** "24 Des, 23:59" untuk baris tugas; tahun ikut bila bukan tahun berjalan. */
+fun Instant.formatShortId(
+    now: Instant = Clock.System.now(),
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+): String {
+    if (this == Instant.DISTANT_FUTURE || this == Instant.DISTANT_PAST) return "Tanpa deadline"
+    return runCatching {
+        val dt = toLocalDateTime(zone)
+        val year = if (dt.year == now.toLocalDateTime(zone).year) "" else " ${dt.year}"
+        "${dt.day} ${BULAN[dt.month.number]}$year, %02d:%02d".format(dt.hour, dt.minute)
+    }.getOrElse { "Tanpa deadline" }
+}
+
+/** Ringkas label formatTimeRemainingId untuk kolom kanan baris tugas. */
+fun shortRemaining(label: String): String = when {
+    label == "Tanpa deadline" -> ""
+    label.startsWith("Terlewat ") -> "Lewat\n" + label.removePrefix("Terlewat ")
+    label == "Baru saja terlewat" -> "Baru\nlewat"
+    else -> label.removeSuffix(" lagi")
+}
+
+/** Sapaan sesuai jam lokal (0-23). */
+fun greetingId(hour: Int): String = when (hour) {
+    in 4..10 -> "Selamat pagi"
+    in 11..14 -> "Selamat siang"
+    in 15..17 -> "Selamat sore"
+    else -> "Selamat malam"
 }

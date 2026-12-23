@@ -1,24 +1,19 @@
 package id.ac.itera.ressist.ui.tugas
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -26,8 +21,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Badge
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,9 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import id.ac.itera.ressist.domain.model.Assignment
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -70,10 +61,21 @@ import id.ac.itera.ressist.ui.common.RessistHeader
 import id.ac.itera.ressist.ui.common.RessistIcons
 import id.ac.itera.ressist.ui.common.TaskCardFrontend
 import org.koin.androidx.compose.koinViewModel
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import id.ac.itera.ressist.ui.common.RoundIconButton
+import id.ac.itera.ressist.ui.common.glass
+import id.ac.itera.ressist.ui.common.screenPadding
+import id.ac.itera.ressist.ui.theme.RessistTheme
+import id.ac.itera.ressist.ui.common.RessistSnackbar
 
 /**
- * Tab Tugas: header judul + ikon search/filter (pola contoh),
- * tab Terlewat/Mendatang/Selesai ala Mihon + kartu ala frontend.
+ * Tab Tugas: header judul + ikon sync/search/filter,
+ * tab segmented Terlewat/Mendatang/Selesai + baris tugas ringkas.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,6 +100,7 @@ fun TugasScreen(
     }
     // Back sistem saat mode cari → tutup mode cari dulu.
     BackHandler(enabled = searchOpen) { closeSearch() }
+    LaunchedEffect(Unit) { viewModel.refreshIfLoaded() }
     LaunchedEffect(searchOpen) {
         if (searchOpen) focusRequester.requestFocus()
     }
@@ -126,28 +129,21 @@ fun TugasScreen(
             RessistHeader(
                 title = "Tugas",
                 actions = {
-                    IconButton(onClick = { headerSync = true; viewModel.refresh() }, enabled = !state.isRefreshing) {
-                        if (state.isRefreshing && headerSync) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            Icon(painterResource(RessistIcons.Refresh), contentDescription = "Sinkronkan tugas")
-                        }
-                    }
-                    IconButton(onClick = { searchOpen = true }) {
-                        Icon(painterResource(RessistIcons.Search), contentDescription = "Cari tugas")
-                    }
-                    IconButton(onClick = { filterOpen = true }) {
-                        // Titik penanda saat filter/sort non-default aktif
-                        if (filterActive) {
-                            Icon(painterResource(RessistIcons.FilterList), contentDescription = "Filter aktif", tint = MaterialTheme.colorScheme.primary)
-                        } else {
-                            Icon(painterResource(RessistIcons.FilterList), contentDescription = "Filter & urutan")
-                        }
-                    }
+                    RoundIconButton(
+                        RessistIcons.Refresh,
+                        "Sinkronkan tugas",
+                        onClick = { headerSync = true; viewModel.refresh() },
+                        enabled = !state.isRefreshing,
+                        loading = state.isRefreshing && headerSync,
+                    )
+                    RoundIconButton(RessistIcons.Search, "Cari tugas", onClick = { searchOpen = true })
+                    // Titik penanda saat filter/sort non-default aktif
+                    RoundIconButton(
+                        RessistIcons.FilterList,
+                        if (filterActive) "Filter aktif" else "Filter & urutan",
+                        onClick = { filterOpen = true },
+                        badge = filterActive,
+                    )
                 },
             )
         }
@@ -155,7 +151,7 @@ fun TugasScreen(
             state.isLoading -> LoadingBox(Modifier.fillMaxSize())
             state.buckets == null -> ErrorBox(state.error ?: "Gagal memuat", viewModel::load, Modifier.fillMaxSize())
             else -> {
-                if (state.isFiltering) {
+                if (filterActive) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -181,7 +177,7 @@ fun TugasScreen(
                             "Hapus",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = RessistTheme.colors.onTint,
                             modifier = Modifier.clickable { viewModel.clearFilter() }.padding(8.dp),
                         )
                     }
@@ -194,59 +190,15 @@ fun TugasScreen(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                     )
                 }
-                // Tab ala Mihon: baris tab + garis indikator animasi + badge angka (sembunyi saat 0).
-                // Posisi garis dihitung manual (lebar tab sama rata) agar tepat di bawah tab aktif.
-                val tabTitles = listOf("Terlewat", "Mendatang", "Selesai")
-                val counts = listOf(
-                    state.buckets!!.overdue.size,
-                    state.buckets!!.upcoming.size,
-                    state.buckets!!.done.size,
+                TaskTabs(
+                    counts = listOf(
+                        state.buckets!!.overdue.size,
+                        state.buckets!!.upcoming.size,
+                        state.buckets!!.done.size,
+                    ),
+                    selected = state.selectedTab,
+                    onSelect = viewModel::selectTab,
                 )
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val tabWidth = maxWidth / 3
-                    val indicatorX by animateDpAsState(
-                        targetValue = tabWidth * state.selectedTab,
-                        label = "tabIndicator",
-                    )
-                    Column {
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            tabTitles.forEachIndexed { i, title ->
-                                val selected = state.selectedTab == i
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { viewModel.selectTab(i) }
-                                        .padding(vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        title,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    if (counts[i] > 0) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Badge(
-                                            containerColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                            contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary,
-                                        ) { Text("${counts[i]}") }
-                                    }
-                                }
-                            }
-                        }
-                        Box(modifier = Modifier.fillMaxWidth().height(3.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = indicatorX)
-                                    .width(tabWidth)
-                                    .fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.primary, CircleShape),
-                            )
-                        }
-                    }
-                }
                 PullToRefreshBox(
                     isRefreshing = state.isRefreshing,
                     onRefresh = viewModel::refresh,
@@ -279,10 +231,10 @@ fun TugasScreen(
                         }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = screenPadding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            item { Spacer(Modifier.height(4.dp)) }
                             items(list, key = { it.id }) { task ->
                                 TaskCardFrontend(
                                     task = task,
@@ -291,9 +243,9 @@ fun TugasScreen(
                                     onClick = { onOpenTask(task) },
                                 )
                             }
-                            item { Spacer(Modifier.height(16.dp)) }
                         }
                     }
+                    RessistSnackbar(snackbar)
                 }
                 if (filterOpen) {
                     FilterSheet(
@@ -305,7 +257,6 @@ fun TugasScreen(
                         onClose = { filterOpen = false },
                     )
                 }
-                SnackbarHost(snackbar)
             }
         }
     }
@@ -325,52 +276,93 @@ private fun SearchHeader(
     focusRequester: FocusRequester,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
-    // Status bar ikut TopAppBar M3 (windowInsets otomatis), tanpa divider ala Mihon.
-    Surface(color = Color.Transparent, modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+    Row(
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RoundIconButton(RessistIcons.ArrowBack, "Tutup pencarian", onClose)
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(64.dp),
+            Modifier.weight(1f).height(44.dp).glass(CircleShape).padding(start = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onClose) {
-                Icon(painterResource(RessistIcons.ArrowBack), contentDescription = "Tutup pencarian")
-            }
             BasicTextField(
                 value = query,
                 onValueChange = onQuery,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 18.sp,
-                    color = MaterialTheme.colorScheme.onBackground,
-                ),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onBackground),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                modifier = Modifier.weight(1f).focusRequester(focusRequester)
-                    .padding(vertical = 12.dp),
+                modifier = Modifier.weight(1f).focusRequester(focusRequester),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) {
-                        Text(
-                            "Cari...",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                "Cari...",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        inner()
                     }
-                    inner()
                 },
             )
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQuery("") }) {
-                    Icon(painterResource(RessistIcons.Close), contentDescription = "Hapus")
+                    Icon(painterResource(RessistIcons.Close), contentDescription = "Hapus", modifier = Modifier.size(20.dp))
                 }
             }
-            IconButton(onClick = onFilter) {
-                if (filterActive) {
-                    Icon(painterResource(RessistIcons.FilterList), contentDescription = "Filter aktif", tint = MaterialTheme.colorScheme.primary)
-                } else {
-                    Icon(painterResource(RessistIcons.FilterList), contentDescription = "Filter & urutan")
+        }
+        RoundIconButton(
+            RessistIcons.FilterList,
+            if (filterActive) "Filter aktif" else "Filter & urutan",
+            onFilter,
+            badge = filterActive,
+        )
+    }
+}
+
+/** Tab segmented: pill aktif berwarna primer + jumlah tugas (sembunyi saat 0). */
+@Composable
+private fun TaskTabs(counts: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .glass(CircleShape).padding(4.dp).selectableGroup(),
+    ) {
+        listOf("Terlewat", "Mendatang", "Selesai").forEachIndexed { i, title ->
+            val active = selected == i
+            val content = if (active) scheme.onPrimary else scheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.weight(if (i == 1) 1.2f else 1f).clip(CircleShape) // "Mendatang" paling panjang
+                    .background(if (active) scheme.primary else Color.Transparent)
+                    .selectable(selected = active, role = Role.Tab) { onSelect(i) }
+                    .heightIn(min = 40.dp).padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title,
+                    fontSize = 13.sp,
+                    letterSpacing = 0.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = content,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (counts[i] > 0) {
+                    Text(
+                        "${counts[i]}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        color = content,
+                        modifier = Modifier
+                            .background(if (active) content.copy(alpha = 0.22f) else RessistTheme.colors.tint, CircleShape)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
                 }
             }
         }

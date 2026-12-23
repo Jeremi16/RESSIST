@@ -1,21 +1,16 @@
 package id.ac.itera.ressist.ui.lms
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -36,6 +31,12 @@ import id.ac.itera.ressist.ui.common.PrimaryPillButton
 import id.ac.itera.ressist.ui.common.RessistCard
 import id.ac.itera.ressist.ui.common.RessistHeader
 import org.koin.androidx.compose.koinViewModel
+import id.ac.itera.ressist.ui.common.screenPadding
+import id.ac.itera.ressist.ui.common.IconBox
+import id.ac.itera.ressist.ui.common.RessistIcons
+import id.ac.itera.ressist.ui.common.SecondaryPillButton
+import id.ac.itera.ressist.ui.common.RessistSnackbar
+import androidx.compose.foundation.layout.Box
 
 @Composable
 fun LmsScreen(modifier: Modifier = Modifier, viewModel: LmsViewModel = koinViewModel()) {
@@ -53,37 +54,39 @@ fun LmsScreen(modifier: Modifier = Modifier, viewModel: LmsViewModel = koinViewM
         when {
             state.isLoading -> LoadingBox(Modifier.fillMaxSize())
             state.user == null -> ErrorBox(state.error ?: "Gagal memuat", viewModel::load, Modifier.fillMaxSize())
-            else -> Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val user = state.user!!
-                MoodleCard(
-                    user = user,
-                    url = state.moodleUrl,
-                    saving = state.isSaving,
-                    testing = state.isTesting,
-                    onUrlChange = viewModel::setMoodleUrl,
-                    onToggle = viewModel::setMoodleEnabled,
-                    onSaveUrl = viewModel::saveMoodleUrl,
-                    onTest = viewModel::testMoodle,
-                )
-                state.testResult?.let { preview ->
-                    RessistCard {
-                        Text(
-                            "Tes Moodle: ${preview.total} event ditemukan",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                        )
+            else -> Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val user = state.user!!
+                    MoodleCard(
+                        user = user,
+                        url = state.moodleUrl,
+                        saving = state.isSaving,
+                        testing = state.isTesting,
+                        onUrlChange = viewModel::setMoodleUrl,
+                        onToggle = viewModel::setMoodleEnabled,
+                        onSaveUrl = viewModel::saveMoodleUrl,
+                        onTest = viewModel::testMoodle,
+                    )
+                    state.testResult?.let { preview ->
+                        RessistCard {
+                            Text(
+                                "Tes Moodle: ${preview.total} event ditemukan",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                            )
+                        }
                     }
+                    ClassroomCard(
+                        user = user,
+                        saving = state.isSaving,
+                        onToggle = viewModel::setClassroomEnabled,
+                        onDisconnect = viewModel::disconnectGoogle,
+                    )
                 }
-                ClassroomCard(
-                    user = user,
-                    saving = state.isSaving,
-                    onToggle = viewModel::setClassroomEnabled,
-                    onDisconnect = viewModel::disconnectGoogle,
-                )
-                SnackbarHost(snackbar)
+                RessistSnackbar(snackbar)
             }
         }
     }
@@ -107,7 +110,8 @@ private fun MoodleCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Moodle (URL ICS)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                IconBox(RessistIcons.DuoSchool, contentDescription = null)
+                Text("Moodle (URL ICS)", Modifier.weight(1f).padding(horizontal = 12.dp), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Switch(checked = user.moodleEnabled, onCheckedChange = onToggle, enabled = !saving)
             }
             OutlinedTextField(
@@ -123,13 +127,7 @@ private fun MoodleCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PrimaryPillButton("Simpan", onSaveUrl, modifier = Modifier.weight(1f), enabled = !saving)
-                OutlinedButton(
-                    onClick = onTest,
-                    enabled = !testing && !saving,
-                    modifier = Modifier.weight(1f).height(36.dp),
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f)),
-                ) { Text("Tes koneksi", fontSize = 14.sp) }
+                SecondaryPillButton("Tes koneksi", onTest, modifier = Modifier.weight(1f), enabled = !testing && !saving)
             }
             if (testing || saving) CircularProgressIndicator()
         }
@@ -150,7 +148,8 @@ private fun ClassroomCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Google Classroom", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                IconBox(RessistIcons.DuoClassroom, contentDescription = null)
+                Text("Google Classroom", Modifier.weight(1f).padding(horizontal = 12.dp), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Switch(checked = user.googleClassroomEnabled, onCheckedChange = onToggle, enabled = !saving)
             }
             Text(
@@ -159,12 +158,7 @@ private fun ClassroomCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (user.googleConnected) {
-                OutlinedButton(
-                    onClick = onDisconnect,
-                    enabled = !saving,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f)),
-                ) { Text("Putuskan Google") }
+                SecondaryPillButton("Putuskan Google", onDisconnect, enabled = !saving)
             }
         }
     }

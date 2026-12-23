@@ -26,6 +26,7 @@ import id.ac.itera.ressist.ui.common.RessistCard
 import id.ac.itera.ressist.ui.common.RessistHeader
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import id.ac.itera.ressist.ui.common.screenPadding
 
 private val OPTIONS: List<Pair<Int?, String>> = listOf(
     null to "Semua tugas",
@@ -47,7 +48,7 @@ fun BatasTugasScreen(onBack: () -> Unit, modifier: Modifier = Modifier, prefs: T
             navigateUp = onBack,
         )
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             RessistCard {

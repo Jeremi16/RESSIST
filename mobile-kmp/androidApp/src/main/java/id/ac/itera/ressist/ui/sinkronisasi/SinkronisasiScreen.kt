@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -37,6 +36,9 @@ import id.ac.itera.ressist.ui.common.RessistCard
 import id.ac.itera.ressist.ui.common.RessistHeader
 import id.ac.itera.ressist.ui.pengingat.PengingatViewModel
 import org.koin.androidx.compose.koinViewModel
+import id.ac.itera.ressist.ui.common.screenPadding
+import androidx.compose.foundation.layout.Box
+import id.ac.itera.ressist.ui.common.RessistSnackbar
 
 /**
  * Layar Sinkronisasi (Lainnya → Sinkronisasi): jadwal sync otomatis,
@@ -64,27 +66,29 @@ fun SinkronisasiScreen(
             title = "Sinkronisasi",
             navigateUp = onBack,
         )
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SyncCard(
-                interval = state.syncInterval,
-                wifiOnly = state.syncWifiOnly,
-                lastSuccess = state.lastSuccess,
-                isSyncing = state.isSyncing,
-                onInterval = viewModel::setSyncInterval,
-                onWifiOnly = viewModel::setSyncWifiOnly,
-                onSyncNow = viewModel::syncNow,
-            )
-            Text(
-                "Sync otomatis menarik data terbaru dari Moodle & Classroom, membangun ulang alarm pengingat, dan memberi tahu bila ada tugas baru.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SyncCard(
+                    interval = state.syncInterval,
+                    wifiOnly = state.syncWifiOnly,
+                    lastSuccess = state.lastSuccess,
+                    isSyncing = state.isSyncing,
+                    onInterval = viewModel::setSyncInterval,
+                    onWifiOnly = viewModel::setSyncWifiOnly,
+                    onSyncNow = viewModel::syncNow,
+                )
+                Text(
+                    "Sync otomatis menarik data terbaru dari Moodle & Classroom, membangun ulang alarm pengingat, dan memberi tahu bila ada tugas baru.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            RessistSnackbar(snackbar)
         }
-        SnackbarHost(snackbar)
     }
 }
 

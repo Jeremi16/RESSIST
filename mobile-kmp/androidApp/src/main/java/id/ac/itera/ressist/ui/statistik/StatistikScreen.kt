@@ -5,18 +5,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +30,9 @@ import id.ac.itera.ressist.ui.common.SectionTitle
 import id.ac.itera.ressist.ui.common.StatCardFrontend
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.roundToInt
+import id.ac.itera.ressist.ui.common.screenPadding
+import id.ac.itera.ressist.ui.common.StatTone
+import id.ac.itera.ressist.ui.common.ThinProgress
 
 /** Progres tugas: penyelesaian, ketepatan waktu, dan rincian per mata kuliah. */
 @Composable
@@ -50,7 +49,7 @@ fun StatistikScreen(
         when {
             state.isLoading -> LoadingBox(Modifier.fillMaxSize())
             state.error != null -> ErrorBox(state.error!!, viewModel::load, Modifier.fillMaxSize())
-            stats == null || stats.total == 0 -> EmptyState("Belum ada tugas untuk dihitung")
+            stats == null || stats.total == 0 -> EmptyState("Belum ada tugas untuk dihitung", Modifier.padding(16.dp))
             else -> StatistikContent(stats)
         }
     }
@@ -59,32 +58,32 @@ fun StatistikScreen(
 @Composable
 private fun StatistikContent(stats: TaskStats) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             StatCardFrontend(
                 "Selesai", stats.done, "${stats.completionRate.percent()}% dari ${stats.total} tugas",
-                RessistIcons.CheckCircle, Modifier.weight(1f),
-                progress = stats.completionRate,
+                RessistIcons.DuoCheckCircle, Modifier.weight(1f),
+                progress = stats.completionRate, tone = StatTone.Done,
             )
             StatCardFrontend(
                 "Tepat Waktu", stats.doneOnTime,
                 if (stats.onTimeKnown > 0) "${stats.onTimeRate.percent()}% dari ${stats.onTimeKnown} tugas" else "Belum ada data",
-                RessistIcons.Schedule, Modifier.weight(1f),
-                progress = if (stats.onTimeKnown > 0) stats.onTimeRate else null,
+                RessistIcons.DuoSchedule, Modifier.weight(1f),
+                progress = if (stats.onTimeKnown > 0) stats.onTimeRate else null, tone = StatTone.Total,
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             StatCardFrontend(
                 "Terlewat", stats.overdue,
                 if (stats.overdue > 0) "Belum dikerjakan" else "Semua aman",
-                RessistIcons.Warning, Modifier.weight(1f),
+                RessistIcons.DuoWarning, Modifier.weight(1f), tone = StatTone.Late,
             )
             StatCardFrontend(
                 "7 Hari ke Depan", stats.dueThisWeek,
                 "Dari ${stats.upcoming} tugas mendatang",
-                RessistIcons.CalendarMonth, Modifier.weight(1f),
+                RessistIcons.DuoCalendar, Modifier.weight(1f), tone = StatTone.Upcoming,
             )
         }
         SectionTitle("Per mata kuliah")
@@ -107,12 +106,7 @@ private fun CourseRow(course: CourseStats) {
                 )
                 Text("${course.done}/${course.total}", fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
-            LinearProgressIndicator(
-                progress = { course.completionRate },
-                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-            )
+            ThinProgress(course.completionRate)
             Text(
                 "${course.upcoming} mendatang • ${course.overdue} terlewat",
                 fontSize = 12.sp,
