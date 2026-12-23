@@ -10,14 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +35,9 @@ import id.ac.itera.ressist.ui.common.PrimaryPillButton
 import id.ac.itera.ressist.ui.common.RessistCard
 import id.ac.itera.ressist.ui.common.RessistHeader
 import org.koin.androidx.compose.koinViewModel
+import id.ac.itera.ressist.ui.common.screenPadding
+import id.ac.itera.ressist.ui.common.SecondaryPillButton
+import id.ac.itera.ressist.ui.common.RessistSnackbar
 
 @Composable
 fun ProfilScreen(
@@ -62,93 +62,91 @@ fun ProfilScreen(
         when {
             state.isLoading -> LoadingBox(Modifier.fillMaxSize())
             state.user == null -> ErrorBox(state.error ?: "Gagal memuat", viewModel::load, Modifier.fillMaxSize())
-            else -> Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val user = state.user!!
-                RessistCard {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center,
+            else -> Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val user = state.user!!
+                    RessistCard {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                (user.name.firstOrNull() ?: "?").toString().uppercase(),
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(user.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                            Text(
-                                user.email,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "Itera Students",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
-                }
-                RessistCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Profil", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(
-                            value = state.name,
-                            onValueChange = viewModel::setName,
-                            label = { Text("Nama") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                        if (state.isSaving) {
-                            CircularProgressIndicator()
-                        } else {
-                            PrimaryPillButton("Simpan", viewModel::save, modifier = Modifier.fillMaxWidth())
+                            Box(
+                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    (user.name.firstOrNull() ?: "?").toString().uppercase(),
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(user.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                Text(
+                                    user.email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    "Itera Students",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
                         }
                     }
+                    RessistCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Profil", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            OutlinedTextField(
+                                value = state.name,
+                                onValueChange = viewModel::setName,
+                                label = { Text("Nama") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            if (state.isSaving) {
+                                CircularProgressIndicator()
+                            } else {
+                                PrimaryPillButton("Simpan", viewModel::save, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                    SecondaryPillButton(
+                        if (state.isLoggingOut) "Keluar..." else "Keluar",
+                        viewModel::logout,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isLoggingOut,
+                    )
+                    SecondaryPillButton(
+                        "Keluar & ganti akun Google",
+                        viewModel::switchAccount,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isLoggingOut,
+                    )
+                    Text(
+                        "Login ulang memakai akun terakhir tanpa popup Google.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                    Text(
+                        "Ressist KMP ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
                 }
-                OutlinedButton(
-                    onClick = viewModel::logout,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.isLoggingOut,
-                    shape = CircleShape,
-                ) {
-                    Text(if (state.isLoggingOut) "Keluar..." else "Keluar")
-                }
-                OutlinedButton(
-                    onClick = viewModel::switchAccount,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.isLoggingOut,
-                    shape = CircleShape,
-                ) {
-                    Text("Keluar & ganti akun Google")
-                }
-                Text(
-                    "Login ulang memakai akun terakhir tanpa popup Google.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-                Text(
-                    "Ressist KMP ${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-                SnackbarHost(snackbar)
+                RessistSnackbar(snackbar)
             }
         }
     }

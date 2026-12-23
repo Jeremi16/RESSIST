@@ -14,6 +14,7 @@ import id.ac.itera.ressist.data.OfflineCache
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.koin.compose.koinInject
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 /** Strip tipis saat data yang tampil berasal dari cache offline. */
 @Composable
@@ -28,7 +29,8 @@ fun OfflineBanner(cache: OfflineCache = koinInject()) {
         color = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.errorContainer)
+            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp, vertical = 6.dp),
     )
 }

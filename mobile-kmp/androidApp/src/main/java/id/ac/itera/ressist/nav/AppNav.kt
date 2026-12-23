@@ -8,8 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,14 +53,17 @@ import id.ac.itera.ressist.ui.update.UpdateViewModel
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import id.ac.itera.ressist.ui.common.LocalBottomBarInset
 
 /** Bottom nav: 4 primer + Lainnya (Profil pindah ke Lainnya). */
 private val TABS = listOf(
-    RessistTab("Ringkasan", RessistIcons.Home),
-    RessistTab("Tugas", RessistIcons.Assignment),
-    RessistTab("LMS", RessistIcons.School),
-    RessistTab("Pengingat", RessistIcons.Notifications),
-    RessistTab("Lainnya", RessistIcons.MoreHoriz),
+    RessistTab("Ringkasan", RessistIcons.Home, RessistIcons.DuoHome),
+    RessistTab("Tugas", RessistIcons.Assignment, RessistIcons.DuoAssignment),
+    RessistTab("LMS", RessistIcons.School, RessistIcons.DuoSchool),
+    RessistTab("Pengingat", RessistIcons.Notifications, RessistIcons.DuoNotifications),
+    RessistTab("Lainnya", RessistIcons.Widget, RessistIcons.DuoWidget),
 )
 
 /** Asks POST_NOTIFICATIONS once on Android 13+ (reminders are local). */
@@ -135,12 +136,13 @@ private fun MainScaffold(
     updateViewModel: UpdateViewModel = koinViewModel(),
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    // Detail tugas (tab Tugas), dibuka dari kartu atau tap notifikasi pengingat.
+    // Detail tugas (tab Ringkasan & Tugas), dibuka dari kartu atau tap notifikasi pengingat.
     var taskDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     // Sub-navigasi internal:
-    // - Tampilan penuh kalender dibuka dari kartu Overview.
+    // - Kalender penuh & Statistik dibuka dari Ringkasan.
     // - Detail Tampilan/Kelas/Profil/Sinkronisasi/Tentang dibuka dari tab Lainnya.
     var showCalendar by rememberSaveable { mutableStateOf(false) }
+    var showStats by rememberSaveable { mutableStateOf(false) }
     var lainnyaDetail by rememberSaveable { mutableStateOf<String?>(null) }
     // Riwayat tab untuk Back sistem: kembali ke menu sebelumnya, bukan keluar aplikasi.
     var tabHistory by rememberSaveable { mutableStateOf(listOf(0)) }
@@ -148,6 +150,7 @@ private fun MainScaffold(
         if (i == tab) return
         tab = i
         showCalendar = false
+        showStats = false
         lainnyaDetail = null
         taskDetailId = null
         tabHistory = (tabHistory + i).takeLast(20)
@@ -160,15 +163,17 @@ private fun MainScaffold(
     }
     // Urutan: sub-halaman dulu (kalender/detail Lainnya), lalu riwayat tab.
     // BackHandler anak (mis. mode cari Tugas) diproses lebih dulu oleh Compose.
-    BackHandler(enabled = taskDetailId != null || showCalendar || lainnyaDetail != null || tabHistory.size > 1) {
+    BackHandler(enabled = taskDetailId != null || showCalendar || showStats || lainnyaDetail != null || tabHistory.size > 1) {
         when {
             taskDetailId != null -> taskDetailId = null
             showCalendar -> showCalendar = false
+            showStats -> showStats = false
             lainnyaDetail != null -> lainnyaDetail = null
             tabHistory.size > 1 -> {
                 tabHistory = tabHistory.dropLast(1)
                 tab = tabHistory.last()
                 showCalendar = false
+                showStats = false
                 taskDetailId = null
                 lainnyaDetail = null
             }
@@ -187,7 +192,7 @@ private fun MainScaffold(
         }
     }
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent, // latar gradien ada di akar (MainActivity)
         // Header (TopAppBar) sudah handle statusBars inset sendiri,
         // bottomBar sudah handle navigationBarsPadding sendiri.
         // Tanpa ini Scaffold kasih padding statusBar lagi → header turun 2x (gap hitam di screenshot).
@@ -203,42 +208,52 @@ private fun MainScaffold(
             }
         },
     ) { padding ->
-        val modifier = Modifier.padding(padding)
-        when (tab) {
-            0 -> if (showCalendar) {
-                KalenderScreen(modifier, onBack = { showCalendar = false })
-            } else {
-                OverviewScreen(
-                    modifier,
-                    onOpenCalendar = { showCalendar = true },
-                )
-            }
-            1 -> when (val id = taskDetailId) {
-                null -> TugasScreen(modifier, onOpenTask = { taskDetailId = it.id })
-                else -> TaskDetailScreen(id, onBack = { taskDetailId = null }, modifier = modifier)
-            }
-            2 -> LmsScreen(modifier)
-            3 -> PengingatScreen(modifier = modifier)
-            else -> when (lainnyaDetail) {
-                "tampilan" -> TampilanScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                "batas" -> BatasTugasScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                "statistik" -> StatistikScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                "matkul" -> MataKuliahScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                "filter" -> FilterKelasScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                "profil" -> ProfilScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                "sinkronisasi" -> SinkronisasiScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                "tentang" -> TentangScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
-                else -> LainnyaScreen(
-                    onOpenMatkul = { lainnyaDetail = "matkul" },
-                    onOpenFilter = { lainnyaDetail = "filter" },
-                    onOpenProfil = { lainnyaDetail = "profil" },
-                    onOpenTampilan = { lainnyaDetail = "tampilan" },
-                    onOpenBatasTugas = { lainnyaDetail = "batas" },
-                    onOpenStatistik = { lainnyaDetail = "statistik" },
-                    onOpenSinkronisasi = { lainnyaDetail = "sinkronisasi" },
-                    onOpenTentang = { lainnyaDetail = "tentang" },
-                    modifier = modifier,
-                )
+        // Isi layar menggulir di belakang bottom bar; jarak bawah lewat screenPadding().
+        val modifier = Modifier
+        CompositionLocalProvider(LocalBottomBarInset provides padding.calculateBottomPadding()) {
+            when (tab) {
+                0 -> when (val id = taskDetailId) {
+                    null -> when {
+                        showCalendar -> KalenderScreen(modifier, onBack = { showCalendar = false })
+                        showStats -> StatistikScreen(onBack = { showStats = false }, modifier = modifier)
+                        else -> OverviewScreen(
+                            modifier,
+                            onOpenCalendar = { showCalendar = true },
+                            onOpenStats = { showStats = true },
+                            onOpenTasks = { selectTab(1) },
+                            onOpenTask = { taskDetailId = it.id },
+                            onOpenReminders = { selectTab(3) },
+                        )
+                    }
+                    else -> TaskDetailScreen(id, onBack = { taskDetailId = null }, modifier = modifier)
+                }
+                1 -> when (val id = taskDetailId) {
+                    null -> TugasScreen(modifier, onOpenTask = { taskDetailId = it.id })
+                    else -> TaskDetailScreen(id, onBack = { taskDetailId = null }, modifier = modifier)
+                }
+                2 -> LmsScreen(modifier)
+                3 -> PengingatScreen(modifier = modifier)
+                else -> when (lainnyaDetail) {
+                    "tampilan" -> TampilanScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    "batas" -> BatasTugasScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    "statistik" -> StatistikScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    "matkul" -> MataKuliahScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    "filter" -> FilterKelasScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    "profil" -> ProfilScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    "sinkronisasi" -> SinkronisasiScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    "tentang" -> TentangScreen(onBack = { lainnyaDetail = null }, modifier = modifier)
+                    else -> LainnyaScreen(
+                        onOpenMatkul = { lainnyaDetail = "matkul" },
+                        onOpenFilter = { lainnyaDetail = "filter" },
+                        onOpenProfil = { lainnyaDetail = "profil" },
+                        onOpenTampilan = { lainnyaDetail = "tampilan" },
+                        onOpenBatasTugas = { lainnyaDetail = "batas" },
+                        onOpenStatistik = { lainnyaDetail = "statistik" },
+                        onOpenSinkronisasi = { lainnyaDetail = "sinkronisasi" },
+                        onOpenTentang = { lainnyaDetail = "tentang" },
+                        modifier = modifier,
+                    )
+                }
             }
         }
     }

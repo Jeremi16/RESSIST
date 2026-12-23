@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
+import id.ac.itera.ressist.domain.model.Assignment
 
 data class OverviewUiState(
     val isLoading: Boolean = true,
@@ -36,6 +37,7 @@ data class OverviewUiState(
     val stale: Boolean = false,
     val error: String? = null,
     val lastSuccess: Long = 0L,
+    val completingId: String? = null,
 )
 
 class OverviewViewModel(
@@ -119,6 +121,38 @@ class OverviewViewModel(
                 authManager.onSessionExpired()
             } catch (e: Exception) {
                 _state.update { it.copy(isLoading = false, error = e.userMessage()) }
+            }
+        }
+    }
+
+    /** Muat ulang diam-diam saat layar dibuka lagi (tugas bisa berubah dari layar lain). */
+    fun refreshIfLoaded() {
+        if (rawBuckets == null) return
+        viewModelScope.launch {
+            try {
+                val buckets = limited(assignments.buckets())
+                _state.update { it.copy(buckets = buckets, hiddenCount = hiddenOf(buckets)) }
+            } catch (e: SessionExpiredException) {
+                authManager.onSessionExpired()
+            } catch (_: Exception) {
+                // Data lama tetap tampil; pengguna bisa sinkronkan manual.
+            }
+        }
+    }
+
+    /** Tandai selesai langsung dari daftar "Tugas terdekat". */
+    fun complete(task: Assignment) {
+        if (task.completed || task.isReadOnly || _state.value.completingId != null) return
+        _state.update { it.copy(completingId = task.id, error = null) }
+        viewModelScope.launch {
+            try {
+                assignments.complete(task)
+                val buckets = limited(assignments.buckets())
+                _state.update { it.copy(completingId = null, buckets = buckets, hiddenCount = hiddenOf(buckets)) }
+            } catch (e: SessionExpiredException) {
+                authManager.onSessionExpired()
+            } catch (e: Exception) {
+                _state.update { it.copy(completingId = null, error = e.userMessage()) }
             }
         }
     }

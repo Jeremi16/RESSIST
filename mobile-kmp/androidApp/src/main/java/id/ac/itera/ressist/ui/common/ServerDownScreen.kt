@@ -97,49 +97,52 @@ private fun ServerDownScreen(
         else -> "Server sedang tidak bisa dihubungi" to
             "Server RESSIST sedang down atau bermasalah. Kami sedang memperbaikinya, coba lagi beberapa saat lagi."
     }
+    // Surface menahan sentuhan ke layar di bawahnya; latarnya sama dengan aplikasi.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        ) {
-            Box(
-                Modifier.size(88.dp).background(RessistRed.copy(alpha = 0.12f), CircleShape),
-                contentAlignment = Alignment.Center,
+        RessistBackground {
+            Column(
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
-                Icon(
-                    painterResource(if (state is ServerState.Maintenance) RessistIcons.Schedule else RessistIcons.Warning),
-                    contentDescription = null,
-                    tint = RessistRed,
-                    modifier = Modifier.size(40.dp),
+                Box(
+                    Modifier.size(88.dp).background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(if (state is ServerState.Maintenance) RessistIcons.DuoSchedule else RessistIcons.DuoWarning),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
+                Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                Text(
+                    body,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                PrimaryPillButton(
+                    text = if (checking) "Memeriksa…" else "Coba lagi",
+                    onClick = {
+                        scope.launch {
+                            checking = true
+                            monitor.check()
+                            checking = false
+                        }
+                    },
+                    enabled = !checking,
+                    icon = RessistIcons.Refresh,
+                )
+                SecondaryPillButton(text = "Pakai data offline", onClick = onUseOffline)
+                Text(
+                    "Dicek ulang otomatis tiap 30 detik",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Text(
-                body,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            PrimaryPillButton(
-                text = if (checking) "Memeriksa…" else "Coba lagi",
-                onClick = {
-                    scope.launch {
-                        checking = true
-                        monitor.check()
-                        checking = false
-                    }
-                },
-                enabled = !checking,
-                icon = RessistIcons.Refresh,
-            )
-            SecondaryPillButton(text = "Pakai data offline", onClick = onUseOffline)
-            Text(
-                "Dicek ulang otomatis tiap 30 detik",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

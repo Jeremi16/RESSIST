@@ -24,6 +24,7 @@ import id.ac.itera.ressist.ui.common.ServerStatusGate
 import id.ac.itera.ressist.ui.theme.RessistTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.compose.koinInject
+import id.ac.itera.ressist.ui.common.RessistBackground
 
 class MainActivity : ComponentActivity() {
     // ID tugas dari tap notifikasi pengingat; dikosongkan setelah detail dibuka.
@@ -68,8 +69,10 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     val taskId by openTaskId.collectAsStateWithLifecycle()
-                    ServerStatusGate {
-                        AppNav(openTaskId = taskId, onTaskOpened = { openTaskId.value = null })
+                    RessistBackground {
+                        ServerStatusGate {
+                            AppNav(openTaskId = taskId, onTaskOpened = { openTaskId.value = null })
+                        }
                     }
                 }
             }

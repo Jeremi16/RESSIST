@@ -17,14 +17,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +51,12 @@ import id.ac.itera.ressist.ui.common.RessistHeader
 import id.ac.itera.ressist.ui.common.RessistIcons
 import id.ac.itera.ressist.ui.common.StatCardFrontend
 import org.koin.androidx.compose.koinViewModel
+import id.ac.itera.ressist.ui.common.screenPadding
+import androidx.annotation.DrawableRes
+import id.ac.itera.ressist.ui.common.IconBox
+import androidx.compose.material3.ButtonDefaults
+import id.ac.itera.ressist.ui.theme.RessistTheme
+import id.ac.itera.ressist.ui.common.RessistSnackbar
 
 /**
  * Layar "Mata Kuliah": alias tampilan + mute notifikasi per mata kuliah.
@@ -81,22 +85,24 @@ fun MataKuliahScreen(
         when {
             state.isLoading -> LoadingBox(Modifier.fillMaxSize())
             state.user == null -> ErrorBox(state.error ?: "Gagal memuat", viewModel::load, Modifier.fillMaxSize())
-            else -> Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatCardFrontend("Mata Kuliah Aktif", state.activeCount, "", RessistIcons.Book, Modifier.weight(1f))
-                    StatCardFrontend("Kelas Tersedia", state.allClassCodes.size, "", RessistIcons.School, Modifier.weight(1f))
+            else -> Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        StatCardFrontend("Mata Kuliah Aktif", state.activeCount, "", RessistIcons.DuoBook, Modifier.weight(1f))
+                        StatCardFrontend("Kelas Tersedia", state.allClassCodes.size, "", RessistIcons.DuoSchool, Modifier.weight(1f))
+                    }
+                    CourseSection(state, viewModel)
+                    PrimaryPillButton(
+                        if (state.isSaving) "Menyimpan..." else "Simpan Pengaturan Mata Kuliah",
+                        viewModel::saveAll,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isSaving,
+                    )
                 }
-                CourseSection(state, viewModel)
-                PrimaryPillButton(
-                    if (state.isSaving) "Menyimpan..." else "Simpan Pengaturan Mata Kuliah",
-                    viewModel::saveAll,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.isSaving,
-                )
-                SnackbarHost(snackbar)
+                RessistSnackbar(snackbar)
             }
         }
     }
@@ -109,7 +115,7 @@ fun MataKuliahScreen(
                         .background(MaterialTheme.colorScheme.errorContainer),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(painterResource(RessistIcons.Warning), contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    Icon(painterResource(RessistIcons.DuoWarning), contentDescription = null, tint = MaterialTheme.colorScheme.error)
                 }
             },
             title = { Text("Yakin mute mata kuliah ini?", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) },
@@ -121,10 +127,10 @@ fun MataKuliahScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = viewModel::confirmMute) { Text("Ya, Mute") }
+                TextButton(onClick = viewModel::confirmMute, colors = ButtonDefaults.textButtonColors(contentColor = RessistTheme.colors.onTint)) { Text("Ya, Mute") }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::cancelMute) { Text("Batal") }
+                TextButton(onClick = viewModel::cancelMute, colors = ButtonDefaults.textButtonColors(contentColor = RessistTheme.colors.onTint)) { Text("Batal") }
             },
         )
     }
@@ -157,38 +163,34 @@ fun FilterKelasScreen(
         when {
             state.isLoading -> LoadingBox(Modifier.fillMaxSize())
             state.user == null -> ErrorBox(state.error ?: "Gagal memuat", viewModel::load, Modifier.fillMaxSize())
-            else -> Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatCardFrontend("Kelas Tersedia", state.allClassCodes.size, "", RessistIcons.School, Modifier.weight(1f))
-                    StatCardFrontend("Matkul Difilter", state.filteredCount, "", RessistIcons.Person, Modifier.weight(1f))
+            else -> Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenPadding()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        StatCardFrontend("Kelas Tersedia", state.allClassCodes.size, "", RessistIcons.DuoSchool, Modifier.weight(1f))
+                        StatCardFrontend("Matkul Difilter", state.filteredCount, "", RessistIcons.DuoFunnel, Modifier.weight(1f))
+                    }
+                    FilterSection(state, viewModel)
+                    CodeSection(state, viewModel)
+                    PrimaryPillButton(
+                        if (state.isSaving) "Menyimpan..." else "Simpan Filter Kelas",
+                        viewModel::saveAll,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isSaving,
+                    )
                 }
-                FilterSection(state, viewModel)
-                CodeSection(state, viewModel)
-                PrimaryPillButton(
-                    if (state.isSaving) "Menyimpan..." else "Simpan Filter Kelas",
-                    viewModel::saveAll,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.isSaving,
-                )
-                SnackbarHost(snackbar)
+                RessistSnackbar(snackbar)
             }
         }
     }
 }
 
 @Composable
-private fun SectionHeader(title: String, subtitle: String) {
+private fun SectionHeader(@DrawableRes icon: Int, title: String, subtitle: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(
-            Modifier.size(32.dp).clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.primary),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(RessistIcons.Book), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-        }
+        IconBox(icon, contentDescription = null)
         Column {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -199,7 +201,7 @@ private fun SectionHeader(title: String, subtitle: String) {
 @Composable
 private fun CourseSection(state: KelasUiState, viewModel: KelasViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader("Pengaturan Mata Kuliah", "Ubah alias tampilan dan mute notifikasi per mata kuliah")
+        SectionHeader(RessistIcons.DuoBook, "Pengaturan Mata Kuliah", "Ubah alias tampilan dan mute notifikasi per mata kuliah")
         if (state.courses.isEmpty()) {
             EmptyState("Belum ada mata kuliah. Sinkronkan Moodle dulu.")
         } else {
@@ -289,7 +291,7 @@ private fun CourseRow(course: Course, state: KelasUiState, viewModel: KelasViewM
 @Composable
 private fun FilterSection(state: KelasUiState, viewModel: KelasViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader("Filter Kelas", "Pilih kelas per matkul — hanya tugas kelas itu + umum yang tampil")
+        SectionHeader(RessistIcons.DuoFunnel, "Filter Kelas", "Pilih kelas per matkul — hanya tugas kelas itu + umum yang tampil")
         Text(
             "Pilih manual per mata kuliah. Deteksi [RA]/(RA) di judul tetap jalan; tugas tanpa kode dianggap umum dan tetap tampil. Kosong = tidak difilter.",
             fontSize = 12.sp,

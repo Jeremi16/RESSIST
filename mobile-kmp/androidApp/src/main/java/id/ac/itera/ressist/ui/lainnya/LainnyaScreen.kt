@@ -13,21 +13,21 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.ac.itera.ressist.ui.common.IconBox
 import id.ac.itera.ressist.ui.common.RessistIcons
+import id.ac.itera.ressist.ui.common.screenPadding
+import androidx.compose.foundation.layout.Box
+import id.ac.itera.ressist.ui.common.glass
 
 private data class MenuItem(
     val icon: Int,
@@ -55,7 +55,7 @@ fun LainnyaScreen(
     Column(modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize().statusBarsPadding()
-                .verticalScroll(rememberScrollState()).padding(16.dp),
+                .verticalScroll(rememberScrollState()).padding(screenPadding()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(
@@ -72,19 +72,19 @@ fun LainnyaScreen(
                 title = "Kelola",
                 items = listOf(
                     MenuItem(
-                        RessistIcons.Person, "Profil",
+                        RessistIcons.DuoPerson, "Profil",
                         "Akun saya", onOpenProfil,
                     ),
                     MenuItem(
-                        RessistIcons.Assignment, "Statistik",
+                        RessistIcons.DuoChart, "Statistik",
                         "Progres & ketepatan waktu", onOpenStatistik,
                     ),
                     MenuItem(
-                        RessistIcons.Book, "Mata Kuliah",
+                        RessistIcons.DuoBook, "Mata Kuliah",
                         "Alias & mute notifikasi", onOpenMatkul,
                     ),
                     MenuItem(
-                        RessistIcons.FilterList, "Filter Kelas",
+                        RessistIcons.DuoFunnel, "Filter Kelas",
                         "Filter tugas per kelas", onOpenFilter,
                     ),
                 ),
@@ -93,15 +93,15 @@ fun LainnyaScreen(
                 title = "Pengaturan",
                 items = listOf(
                     MenuItem(
-                        RessistIcons.Palette, "Tampilan",
+                        RessistIcons.DuoPalette, "Tampilan",
                         "Mode gelap/terang & ukuran teks", onOpenTampilan,
                     ),
                     MenuItem(
-                        RessistIcons.FilterList, "Batas Tampilan Tugas",
+                        RessistIcons.DuoEyeOff, "Batas Tampilan Tugas",
                         "Sembunyikan deadline yang masih jauh", onOpenBatasTugas,
                     ),
                     MenuItem(
-                        RessistIcons.Refresh, "Sinkronisasi",
+                        RessistIcons.DuoRefresh, "Sinkronisasi",
                         "Jadwal sync otomatis & status", onOpenSinkronisasi,
                     ),
                 ),
@@ -110,7 +110,7 @@ fun LainnyaScreen(
                 title = "Info",
                 items = listOf(
                     MenuItem(
-                        RessistIcons.Info, "Tentang",
+                        RessistIcons.DuoInfo, "Tentang",
                         "Versi aplikasi & info", onOpenTentang,
                     ),
                 ),
@@ -129,26 +129,19 @@ private fun MenuGroup(title: String, items: List<MenuItem>) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f),
-            ),
-        ) {
+        Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp))) {
             Column {
                 items.forEachIndexed { i, item ->
                     Row(
                         modifier = Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
                             .clickable { item.onClick() }
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        IconBox(item.icon, item.title)
+                        IconBox(item.icon, contentDescription = null)
                         Column(Modifier.weight(1f)) {
-                            Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(item.title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             Text(
                                 item.subtitle,
                                 fontSize = 12.sp,
@@ -158,12 +151,14 @@ private fun MenuGroup(title: String, items: List<MenuItem>) {
                         Icon(
                             painterResource(RessistIcons.ChevronRight),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (i < items.lastIndex) {
                         androidx.compose.material3.HorizontalDivider(
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f),
+                            modifier = Modifier.padding(start = 68.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
                         )
                     }
                 }

@@ -160,6 +160,21 @@ class TugasViewModel(
         }
     }
 
+    /** Muat ulang diam-diam saat layar dibuka lagi (tugas bisa berubah dari layar lain). */
+    fun refreshIfLoaded() {
+        if (rawBuckets == null) return
+        viewModelScope.launch {
+            try {
+                val buckets = limited(assignments.buckets())
+                _state.update { it.copy(buckets = buckets, hiddenCount = hiddenOf(buckets)) }
+            } catch (e: SessionExpiredException) {
+                authManager.onSessionExpired()
+            } catch (_: Exception) {
+                // Data lama tetap tampil; pengguna bisa sinkronkan manual.
+            }
+        }
+    }
+
     /** Pull-to-refresh: force LMS sync first (mirrors web "Sinkronkan"). */
     fun refresh() {
         _state.update { it.copy(isRefreshing = true, error = null) }

@@ -26,14 +26,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -78,6 +75,12 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import java.time.LocalDate
+import id.ac.itera.ressist.ui.common.HeroBadge
+import id.ac.itera.ressist.ui.common.HeroCard
+import id.ac.itera.ressist.ui.common.SecondaryPillButton
+import id.ac.itera.ressist.ui.common.screenPadding
+import id.ac.itera.ressist.ui.theme.RessistTheme
+import id.ac.itera.ressist.ui.common.RessistSnackbar
 
 private val BULAN = arrayOf(
     "", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -170,7 +173,8 @@ fun PengingatScreen(
                     LocalDate.of(dt.year, dt.monthNumber, dt.dayOfMonth)
                 }.toSortedMap()
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = screenPadding(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item {
@@ -258,14 +262,12 @@ fun PengingatScreen(
                         }
                     }
                     item {
-                        OutlinedButton(
-                            onClick = viewModel::rebuildAlarms,
-                            enabled = !state.isRebuilding,
-                            shape = CircleShape,
+                        SecondaryPillButton(
+                            if (state.isRebuilding) "Membangun..." else "Bangun ulang alarm sekarang",
+                            viewModel::rebuildAlarms,
                             modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (state.isRebuilding) "Membangun..." else "Bangun ulang alarm sekarang")
-                        }
+                            enabled = !state.isRebuilding,
+                        )
                     }
                     if (state.items.isEmpty()) {
                         item {
@@ -297,7 +299,7 @@ fun PengingatScreen(
                     }
                     item { Spacer(Modifier.height(8.dp)) }
                 }
-                SnackbarHost(snackbar)
+                RessistSnackbar(snackbar)
             }
         }
     }
@@ -305,31 +307,16 @@ fun PengingatScreen(
 
 @Composable
 private fun StatusCard(count: Int, hours: List<Int>) {
-    RessistCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    HeroCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            HeroBadge(RessistIcons.DuoNotifications, size = 48.dp, iconSize = 28.dp)
             Column(Modifier.weight(1f)) {
-                Text("$count pengingat terjadwal", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("$count pengingat terjadwal", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
                     if (hours.isEmpty()) "Pengingat mati"
                     else hours.sortedDescending().joinToString(", ", "Bunyi H-") { "$it jam" },
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            Box(
-                Modifier.size(48.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(RessistIcons.Notifications),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
@@ -367,7 +354,7 @@ private fun HoursCard(draft: List<Int>, onToggle: (Int) -> Unit) {
                                     Text(
                                         sub,
                                         fontSize = 12.sp,
-                                        color = if (active) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f)
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -401,7 +388,7 @@ private fun BriefingCard(enabled: Boolean, onToggle: (Boolean) -> Unit) {
                         "Aktif",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = RessistGreen,
+                        color = RessistTheme.colors.done,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -421,19 +408,7 @@ private fun TestCard(enabled: Boolean, onTest: () -> Unit) {
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
-                onClick = onTest,
-                enabled = enabled,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            ) {
-                Icon(painterResource(RessistIcons.Notifications), contentDescription = null)
-                Spacer(Modifier.padding(4.dp))
-                Text("Kirim notifikasi uji", fontSize = 14.sp)
-            }
+            PrimaryPillButton("Kirim notifikasi uji", onTest, enabled = enabled, icon = RessistIcons.Notifications)
             if (!enabled) {
                 Text(
                     "Aktifkan izin notifikasi dulu untuk menguji.",
@@ -542,9 +517,9 @@ private fun ReminderCard(item: ReminderItem) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
-                    painterResource(RessistIcons.Notifications),
+                    painterResource(RessistIcons.DuoNotifications),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = RessistTheme.colors.onTint,
                     modifier = Modifier.padding(4.dp),
                 )
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
