@@ -24,8 +24,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -315,7 +315,7 @@ class AssignmentRepositoryTest {
                 HttpStatusCode.OK,
             )
         })
-        val buckets = r.buckets(now = kotlinx.datetime.Instant.parse("2026-09-17T00:00:00Z"))
+        val buckets = r.buckets(now = kotlin.time.Instant.parse("2026-09-17T00:00:00Z"))
         assertEquals(listOf("o"), buckets.overdue.map { it.id })
         assertEquals(listOf("u"), buckets.upcoming.map { it.id })
         assertEquals(listOf("d"), buckets.done.map { it.id })
@@ -331,7 +331,7 @@ class AssignmentRepositoryTest {
         })
         val task = id.ac.itera.ressist.domain.model.Assignment(
             id = "g-1", title = "Classroom", course = null, classCode = null,
-            deadline = kotlinx.datetime.Instant.parse("2026-10-01T00:00:00Z"),
+            deadline = kotlin.time.Instant.parse("2026-10-01T00:00:00Z"),
             completed = false, completedAt = null,
             source = "google_classroom", description = null, url = null,
         )
@@ -351,11 +351,11 @@ class AssignmentRepositoryTest {
         })
         val task = id.ac.itera.ressist.domain.model.Assignment(
             id = "a-1", title = "Tugas", course = null, classCode = null,
-            deadline = kotlinx.datetime.Instant.parse("2026-10-01T00:00:00Z"),
+            deadline = kotlin.time.Instant.parse("2026-10-01T00:00:00Z"),
             completed = false, completedAt = null,
             source = "moodle", description = null, url = null,
         )
         val at = r.complete(task)
-        assertEquals(kotlinx.datetime.Instant.parse("2026-09-17T10:00:00Z"), at)
+        assertEquals(kotlin.time.Instant.parse("2026-09-17T10:00:00Z"), at)
     }
 }

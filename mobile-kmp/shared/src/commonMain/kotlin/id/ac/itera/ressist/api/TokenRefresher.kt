@@ -3,8 +3,8 @@ package id.ac.itera.ressist.api
 import id.ac.itera.ressist.data.SessionStorage
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.datetime.Clock
-import kotlinx.datetime.Instant
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** Skew proaktif: refresh duluan bila access kedaluwarsa dalam 60 detik. */
 private const val PROACTIVE_SKEW_SECONDS = 60L

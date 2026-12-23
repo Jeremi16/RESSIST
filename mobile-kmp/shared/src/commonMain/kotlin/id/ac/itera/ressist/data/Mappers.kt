@@ -18,7 +18,7 @@ import id.ac.itera.ressist.domain.model.SyncSummary
 import id.ac.itera.ressist.domain.model.User
 import id.ac.itera.ressist.domain.time.parseInstantOrNull
 import id.ac.itera.ressist.domain.time.parseReminderHours
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 
 fun AuthUserDto.toDomain() = AuthAccount(id, email, name, avatarUrl)
 

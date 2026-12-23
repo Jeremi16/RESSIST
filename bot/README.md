@@ -2,7 +2,7 @@
 
 > Standalone Go service untuk polling Telegram + cron reminder. **Wajib 1 replica** — `getUpdates` eksklusif.
 
-**Stack:** Go 1.25 · tgbotapi v5 · cron v3 · HTTP health `:8081`
+**Stack:** Go 1.27 · tgbotapi v5 · cron v3 · HTTP health `:8081`
 
 ## Arsitektur
 

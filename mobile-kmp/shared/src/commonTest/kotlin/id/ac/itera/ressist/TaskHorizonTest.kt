@@ -3,7 +3,7 @@ package id.ac.itera.ressist
 import id.ac.itera.ressist.domain.model.Assignment
 import id.ac.itera.ressist.domain.model.TaskBuckets
 import id.ac.itera.ressist.domain.model.limitUpcoming
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame

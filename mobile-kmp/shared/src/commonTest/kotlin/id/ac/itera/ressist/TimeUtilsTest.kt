@@ -5,7 +5,7 @@ import id.ac.itera.ressist.domain.time.isStale
 import id.ac.itera.ressist.domain.time.parseInstantOrNull
 import id.ac.itera.ressist.domain.time.parseReminderHours
 import id.ac.itera.ressist.domain.time.reminderInstants
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

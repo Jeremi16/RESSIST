@@ -2,7 +2,7 @@
 
 > Stateless Go API untuk auth, agregasi LMS (Moodle + Google Classroom), dan notifikasi. Deploy di `ressist-api.nodryx.com` (Coolify / Docker Compose).
 
-**Stack:** Go 1.25 · Gin · GORM (Postgres) · JWT (access 15m + refresh 30d) · Prometheus · cron (LMS sync)
+**Stack:** Go 1.27 · Gin · GORM (Postgres) · JWT (access 15m + refresh 30d) · Prometheus · cron (LMS sync)
 
 ---
 

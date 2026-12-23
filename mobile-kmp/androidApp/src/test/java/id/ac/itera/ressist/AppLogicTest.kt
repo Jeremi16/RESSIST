@@ -3,7 +3,7 @@ package id.ac.itera.ressist
 import id.ac.itera.ressist.data.SyncPrefs
 import id.ac.itera.ressist.reminders.formatCountdown
 import id.ac.itera.ressist.ui.kelas.parseSelectedClassCodes
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

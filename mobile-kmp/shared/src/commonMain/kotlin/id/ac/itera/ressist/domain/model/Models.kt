@@ -1,6 +1,6 @@
 package id.ac.itera.ressist.domain.model
 
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlin.time.Duration.Companion.days
 
 data class AuthAccount(
