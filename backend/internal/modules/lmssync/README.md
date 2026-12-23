@@ -13,29 +13,19 @@ Tanggung jawab: cron-driven batch sync untuk keep `events` fresh walau user tida
 
 ## Flow — `SyncBatch`
 
-1. Raw SQL select users yang butuh sync:
-   ```sql
-   SELECT * FROM users
-   WHERE (moodle_enabled && moodle_last_synced_at < NOW()-20h)
-      OR (google_enabled && google_last_synced_at < NOW()-20h)
-      OR ((moodle||google) && lms_last_synced_at IS NULL && both per-provider NULL)
-   ORDER BY COALESCE(LEAST(moodle_last_synced_at, google_last_synced_at)) NULLS FIRST
-   LIMIT ? FOR UPDATE SKIP LOCKED
-   ```
-   Ambang 20 jam (bukan 24): sync kemarin selesai beberapa menit setelah jadwal, jadi ambang 24 jam melewatkan user tiap dua hari.
-   Provider yang aktif tanpa URL/token dilewati. Dedup aman untuk multi-replica (SKIP LOCKED).
-2. Semaphore `LMS_SYNC_CONCURRENCY=2` + `sync.WaitGroup` + per-user `context.WithTimeout 90s`.
-3. Per user: `cal.GetEnabledProviders` else bump `lms_last_synced_at`; `cal.SyncProviders` → count `success/fail`.
-4. Log `successCount/failCount`.
+1. Klaim atomik `UPDATE ... RETURNING` (`FOR UPDATE SKIP LOCKED`, klaim 15 menit) atas user yang provider-nya berumur lebih dari `LMS_SYNC_INTERVAL_HOURS`. Diulang sampai tidak ada yang tersisa.
+2. Provider yang gagal dicoba lagi dengan jeda eksponensial (maksimal 24 jam), sehingga akun rusak tidak menghabiskan antrean. `reauth_required` langsung menunggu 24 jam.
+3. Semaphore `LMS_SYNC_CONCURRENCY` + timeout per user.
+4. Hasil dicatat di `users.{moodle,google}_sync_error`, `_sync_failed_at`, `_sync_failures`, dan di metrik `ressist_lms_sync_*`.
 
 ## Scheduler — `scheduler.go`
 
 ```go
 sched := lmssync.New(cfg, db, container.Calendar.Service)
-go sched.Start(bgCtx) // cron WIB default "0 7 * * *"
+go sched.Start(bgCtx) // cron WIB default "*/15 * * * *"
 ```
 
-*   `Start(ctx)` → `cron.New(cron.WithLocation(WIB))` → `AddFunc(spec, func(){ SyncBatch(timeout 10m) })` → `cron.Start()` → block `<-ctx.Done()` → `Stop()` + 100ms sleep.
+*   `Start(ctx)` memblokir sampai `ctx` selesai, lalu membatalkan batch yang berjalan dan menunggunya. Tick yang tumpang tindih dilewati.
 *   Dihidupkan hanya jika `LMS_SYNC_ENABLED=true` (`cmd/api/main.go`).
 
 ## Config
@@ -43,8 +33,9 @@ go sched.Start(bgCtx) // cron WIB default "0 7 * * *"
 | Var | Default | Deskripsi |
 |-----|---------|-----------|
 | `LMS_SYNC_ENABLED` | `true` | Enable scheduler |
-| `LMS_SYNC_CRON` | `0 7 * * *` | Cron spec WIB |
-| `LMS_SYNC_BATCH_SIZE` | `200` | LIMIT per tick |
+| `LMS_SYNC_CRON` | `*/15 * * * *` | Cron spec WIB |
+| `LMS_SYNC_INTERVAL_HOURS` | `6` | Umur data sebelum user disync lagi |
+| `LMS_SYNC_BATCH_SIZE` | `200` | User per klaim; satu tick mengklaim sampai habis |
 | `LMS_SYNC_CONCURRENCY` | `2` | Goroutine paralel |
 | `LMS_SYNC_TIMEOUT_SECONDS` | `90` | Per-user timeout |
 
@@ -54,4 +45,4 @@ go sched.Start(bgCtx) // cron WIB default "0 7 * * *"
 
 ## Observasi
 
-Log di `service.go` — cari `successCount/failCount` di stdout. Tidak ada `GET /internal/*` untuk lmssync; cek via `GET /metrics` atau DB `lms_last_synced_at`.
+Metrik `ressist_lms_sync_*` di `GET /metrics`; aturan alert siap pakai di `ops/monitoring/alerts.yml`.

@@ -29,7 +29,7 @@ type RefreshToken struct {
 	// baris lama (fallback ke CreatedAt).
 	SessionStartedAt *time.Time `gorm:"index"`
 	CreatedAt        time.Time
-	UpdatedAt time.Time
+	UpdatedAt        time.Time
 
 	User User `gorm:"foreignKey:UserID"`
 }

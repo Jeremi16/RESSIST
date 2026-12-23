@@ -88,8 +88,10 @@ Semua via `os.Getenv` + `godotenv` (`internal/config/config.go:62`). Daftar leng
 | `API_KEY_PREFIX` | `rsk_` | Prefix API key |
 | `API_KEY_MAX_PER_USER` | `5` | Max key aktif |
 | `API_KEY_RATE_LIMIT_PER_MINUTE` / `BURST` | `60` / `20` | Bucket `apikey:<prefix12>` 15m TTL |
-| `LMS_SYNC_ENABLED` | `true` | Enable cron LMS daily |
-| `LMS_SYNC_CRON` | `0 7 * * *` | Cron WIB (lihat `lmssync/scheduler.go`) |
+| `DATA_ENCRYPTION_KEY` | `` | Enkripsi AES-256-GCM untuk token Google dan URL Moodle. Kosong → teks biasa. Lihat `SECURITY-MIGRATIONS.md` |
+| `LMS_SYNC_ENABLED` | `true` | Enable cron LMS |
+| `LMS_SYNC_CRON` | `*/15 * * * *` | Seberapa sering mencari user yang perlu disync (WIB) |
+| `LMS_SYNC_INTERVAL_HOURS` | `6` | Umur data sebelum user disync lagi |
 | `LMS_SYNC_BATCH_SIZE` / `CONCURRENCY` / `TIMEOUT` | `200` / `2` / `90` | Batch sync |
 
 Lihat `backend/.env.example:1` untuk template.
@@ -129,7 +131,7 @@ JWT only (`AccessToken`):
 | Method | Path | Deskripsi |
 |--------|------|-----------|
 | `GET` | `/v1/api-keys` | List keys |
-| `POST` | `/v1/api-keys` | Create `{name, expires_in_days 1-3650}` → `rsk_...` (sekali) |
+| `POST` | `/v1/api-keys` | Create `{name, expires_in_days 1-365, scopes}` → `rsk_...` (sekali) |
 | `DELETE` | `/v1/api-keys/:id` | Revoke |
 
 ### User — `user` (`router.go:100`)
@@ -166,7 +168,7 @@ Header API key: `X-API-Key: rsk_...` atau `Authorization: ApiKey rsk_...` (lihat
 | Method | Path | Middleware | Deskripsi |
 |--------|------|-----------|-----------|
 | `GET` | `/v1/assignments` | `BotOrAPIKeyOrJWT + RateLimit` | List tugas (muted/class/keyword filter, deadline ASC) |
-| `POST` | `/v1/assignments/complete` | `BotOrAccessToken` | `{assignment_id}` → `completed=true` |
+| `POST` | `/v1/assignments/complete` | `BotOrAPIKeyOrJWT` + scope `assignments:write` untuk API key | `{assignment_id}` → `completed=true` |
 
 ### Internal — Service-to-service untuk `bot/` (`router.go:123`)
 

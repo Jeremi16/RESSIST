@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/jeremi16/ressist-api/internal/database"
 	"github.com/jeremi16/ressist-api/internal/modules/lmssync"
 	"github.com/jeremi16/ressist-api/internal/modules/retention"
+	"github.com/jeremi16/ressist-api/internal/pkg/secretbox"
 	"github.com/jeremi16/ressist-api/internal/shared/router"
 )
 
@@ -40,10 +42,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("invalid config: %v", err)
+	}
+	if err := secretbox.Configure(cfg.DataEncryptionKey); err != nil {
+		log.Fatalf("invalid config: %v", err)
+	}
 
 	db, err := database.New(cfg.DatabaseURL, cfg.AutoMigrate)
 	if err != nil {
 		log.Fatalf("connect db: %v", err)
+	}
+	if err := database.CheckSecrets(db); err != nil {
+		log.Fatalf("stored credentials: %v", err)
+	}
+	if n, err := database.EncryptSecrets(db); err != nil {
+		log.Fatalf("encrypt stored credentials: %v", err)
+	} else if n > 0 {
+		log.Printf("encrypted %d stored credentials", n)
 	}
 
 	container, err := app.New(cfg, db)
@@ -53,23 +69,23 @@ func main() {
 
 	engine := router.New(cfg, db, container.Auth, container.User, container.Calendar, container.Course, container.Internal, container.Assignment, container.ApiKey, container.TelegramSender)
 
-	// LMS daily sync at 07:00 WIB — marks Moodle-done tasks as completed so they disappear from calendar
-	if cfg.LMSSyncEnabled {
-		lmsSvc := lmssync.New(cfg, db, container.Calendar.Service)
-		lmsSched := lmssync.NewScheduler(lmsSvc)
-		bgCtx, bgCancel := context.WithCancel(context.Background())
-		defer bgCancel()
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+	var background sync.WaitGroup
+	runInBackground := func(name string, start func(context.Context) error) {
+		background.Add(1)
 		go func() {
-			if err := lmsSched.Start(bgCtx); err != nil && err != context.Canceled {
-				log.Printf("lmssync scheduler stopped: %v", err)
+			defer background.Done()
+			if err := start(bgCtx); err != nil && err != context.Canceled {
+				log.Printf("%s scheduler stopped: %v", name, err)
 			}
 		}()
-		defer func() {
-			bgCancel()
-			// give scheduler a moment to stop cron
-			time.Sleep(100 * time.Millisecond)
-		}()
-		log.Printf("lmssync scheduler enabled (cron=%s)", cfg.LMSSyncCron)
+	}
+
+	// Keeps tasks current for users who do not open the app; reminders are
+	// sent from this data.
+	if cfg.LMSSyncEnabled {
+		runInBackground("lmssync", lmssync.NewScheduler(lmssync.New(cfg, db, container.Calendar.Service)).Start)
 	} else {
 		log.Printf("lmssync scheduler disabled (LMS_SYNC_ENABLED=false)")
 	}
@@ -77,19 +93,11 @@ func main() {
 	// Event retention: without this the events table only grows, which
 	// eventually makes every query bound ineffective.
 	if cfg.EventRetentionEnabled {
-		retentionSched := retention.NewScheduler(db, retention.Config{
+		runInBackground("retention", retention.NewScheduler(db, retention.Config{
 			Enabled:       true,
 			RetentionDays: cfg.EventRetentionDays,
 			Cron:          cfg.EventRetentionCron,
-		})
-		retentionCtx, retentionCancel := context.WithCancel(context.Background())
-		defer retentionCancel()
-		go func() {
-			if err := retentionSched.Start(retentionCtx); err != nil && err != context.Canceled {
-				log.Printf("retention scheduler stopped: %v", err)
-			}
-		}()
-		log.Printf("retention scheduler enabled (cron=%s, days=%d)", cfg.EventRetentionCron, cfg.EventRetentionDays)
+		}).Start)
 	}
 
 	requestTimeout := time.Duration(cfg.RequestTimeoutSeconds) * time.Second
@@ -129,8 +137,14 @@ func main() {
 	defer cancel()
 
 	log.Printf("shutting down server with timeout=%s", shutdownTimeout)
+	// Stops new sync work at once, while open requests are still finishing.
+	bgCancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatalf("graceful shutdown failed: %v", err)
+		log.Printf("graceful shutdown failed: %v", err)
 	}
+	if err := container.Calendar.Service.Wait(ctx); err != nil {
+		log.Printf("a background sync was cut off by the shutdown")
+	}
+	background.Wait()
 	log.Printf("server stopped")
 }

@@ -50,7 +50,7 @@ Master matkul `Name unique` (di-`FirstOrCreate` saat sync).
 | `prefix` (index) | `rsk_` + 8 char |
 | `key_hash` (unique) | `sha256(raw)` hex |
 | `expires_at` (index) / `revoked_at` / `last_used_at` | Lifecycle |
-| `scopes` | `string "[]"` (saat ini kosong) |
+| `scopes` | `string "[]"` (`read`, `sync`, `assignments:write`; `[]` = key lama: baca + sync) |
 
 Max 5 aktif/user (`ApiKeyMaxPerUser`).
 

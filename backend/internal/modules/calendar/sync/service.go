@@ -73,6 +73,16 @@ func (e *PartialFetchError) Error() string {
 
 func (e *PartialFetchError) Unwrap() error { return e.Err }
 
+// ErrUserGone is returned when the account was deleted during its sync.
+var ErrUserGone = errors.New("user no longer exists")
+
+// Outcome sums up a sync of all providers of one user.
+type Outcome struct {
+	TotalEvents int
+	Created     []NewAssignmentInfo
+	Succeeded   int
+}
+
 // SyncService handles assignment synchronization logic.
 type SyncService struct {
 	db *gorm.DB
@@ -122,6 +132,17 @@ func (s *SyncService) persist(
 	newAssignments := make([]NewAssignmentInfo, 0)
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Blocks deletion of the account until this commits. Without it a sync
+		// running at that moment would leave events without an owner.
+		var owner []string
+		if err := tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "KEY SHARE"}).
+			Where("id = ?", userID).Pluck("id", &owner).Error; err != nil {
+			return err
+		}
+		if len(owner) == 0 {
+			return ErrUserGone
+		}
+
 		for _, key := range keys {
 			assignment := assignmentsByKey[key]
 			originalCourse := assignment.Course

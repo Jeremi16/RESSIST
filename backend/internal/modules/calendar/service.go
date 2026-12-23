@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"sort"
+	gosync "sync"
 	"time"
 
 	"github.com/jeremi16/ressist-api/internal/config"
@@ -14,7 +16,9 @@ import (
 	"github.com/jeremi16/ressist-api/internal/modules/calendar/moodle"
 	"github.com/jeremi16/ressist-api/internal/modules/calendar/sync"
 	"github.com/jeremi16/ressist-api/internal/pkg/classcode"
+	"github.com/jeremi16/ressist-api/internal/pkg/metrics"
 	"github.com/jeremi16/ressist-api/internal/pkg/text"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -25,6 +29,10 @@ type Service struct {
 	syncSvc      *sync.SyncService
 	googleClient *google.Client
 	moodleClient *moodle.Client
+
+	flights    singleflight.Group
+	running    gosync.WaitGroup
+	manualWait time.Duration
 }
 
 // NewService creates a new calendar Service.
@@ -40,6 +48,7 @@ func NewServiceWithClients(db *gorm.DB, cfg *config.Config, googleClient *google
 		syncSvc:      sync.NewSyncService(db),
 		googleClient: googleClient,
 		moodleClient: moodleClient,
+		manualWait:   defaultManualWait,
 	}
 }
 
@@ -98,99 +107,203 @@ func (s *Service) FetchProviderAssignments(ctx context.Context, provider string,
 	}
 }
 
+const (
+	// detachedSyncTimeout caps a sync that outlives its request.
+	detachedSyncTimeout = 90 * time.Second
+	// defaultManualWait is how long a request waits for its sync.
+	defaultManualWait = 12 * time.Second
+	// responseMargin is kept free before the request deadline, to still build
+	// the response.
+	responseMargin = 2 * time.Second
+)
+
+// syncResult is the result of SyncProviders.
+type syncResult struct {
+	sources   []calendarSourceInfo
+	created   []newAssignmentInfo
+	succeeded int
+	failed    int
+}
+
+// syncDetached syncs in the background and waits a limited time for the
+// result; false means the sync is still running. Tied to the request, an
+// account with many courses hit the request timeout on every attempt and never
+// got anything stored. Concurrent calls for one user share one sync.
+func (s *Service) syncDetached(ctx context.Context, user *models.User, providers []string) (syncResult, bool) {
+	wait := s.manualWait
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(deadline)-responseMargin)
+	}
+	timer := time.NewTimer(max(wait, 0))
+	defer timer.Stop()
+
+	// The sync writes to its user; the caller keeps reading the original.
+	own := *user
+	flight := s.flights.DoChan(user.ID, func() (interface{}, error) {
+		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedSyncTimeout)
+		defer cancel()
+		var r syncResult
+		r.sources, r.created, r.succeeded, r.failed = s.SyncProviders(syncCtx, &own, providers)
+		return r, nil
+	})
+	done := make(chan syncResult, 1)
+	s.running.Add(1)
+	go func() {
+		defer s.running.Done()
+		result, _ := (<-flight).Val.(syncResult)
+		done <- result
+	}()
+
+	select {
+	case result := <-done:
+		return result, true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return syncResult{}, false
+}
+
+// SyncUser syncs all given providers like a forced refresh does; false means
+// the sync continues in the background.
+func (s *Service) SyncUser(ctx context.Context, user *models.User, providers []string) (sync.Outcome, bool) {
+	result, done := s.syncDetached(ctx, user, providers)
+	outcome := sync.Outcome{Succeeded: result.succeeded, Created: make([]sync.NewAssignmentInfo, 0, len(result.created))}
+	for _, source := range result.sources {
+		outcome.TotalEvents += source.Count
+	}
+	for _, n := range result.created {
+		outcome.Created = append(outcome.Created, sync.NewAssignmentInfo(n))
+	}
+	return outcome, done
+}
+
+// Wait blocks until background syncs are done or ctx ends. Call it after the
+// HTTP server has stopped.
+func (s *Service) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // SyncProviders syncs data from all providers, persisting to DB.
 // Returns sourceInfo, newAssignments, successfulSources, failedSources.
 func (s *Service) SyncProviders(ctx context.Context, user *models.User, providers []string) ([]calendarSourceInfo, []newAssignmentInfo, int, int) {
 	sourceInfo := make([]calendarSourceInfo, 0, len(providers))
 	newAssignments := make([]newAssignmentInfo, 0)
-	successfulSources := 0
-	failedSources := 0
+	successfulSources, failedSources := 0, 0
 	var fetched []sync.AssignmentRecord
 
-	successPerProvider := make(map[string]bool)
 	for _, provider := range providers {
-		assignments, err := s.FetchProviderAssignments(ctx, provider, user)
-		var partial *sync.PartialFetchError
-		isPartial := errors.As(err, &partial)
-		if err != nil && !isPartial {
-			log.Printf("[calendar] FetchProviderAssignments failed provider=%s user=%s err=%v", provider, user.ID, err)
-			sourceInfo = append(sourceInfo, calendarSourceInfo{Provider: provider, Count: 0, Success: false, Error: err.Error()})
-			failedSources++
-			continue
-		}
-		if isPartial && partial != nil {
-			assignments = partial.Assignments
-			log.Printf("[calendar] partial fetch provider=%s user=%s kept=%d failedCourses=%v err=%v",
-				provider, user.ID, len(assignments), partial.FailedCourses, partial.Err)
-		}
-
-		fetched = append(fetched, assignments...)
-
-		var newForProvider []sync.NewAssignmentInfo
-		if isPartial {
-			// Skip stale-marking: failed courses were not fetched, their old
-			// tasks must not be auto-completed.
-			newForProvider, err = s.syncSvc.PersistAssignmentsWithoutStale(ctx, user.ID, provider, assignments, user.CourseAliases)
-		} else {
-			newForProvider, err = s.syncSvc.PersistAssignments(ctx, user.ID, provider, assignments, user.CourseAliases)
-		}
+		started := time.Now()
+		info, records, created, err := s.syncProvider(ctx, user, provider)
+		metrics.LMSSyncDuration.WithLabelValues(provider).Observe(time.Since(started).Seconds())
+		s.recordOutcome(ctx, user.ID, provider, err)
 		if err != nil {
-			log.Printf("[calendar] PersistAssignments failed provider=%s user=%s err=%v", provider, user.ID, err)
-			sourceInfo = append(sourceInfo, calendarSourceInfo{Provider: provider, Count: 0, Success: false, Error: err.Error()})
+			code := syncErrorCode(err)
+			metrics.LMSSyncTotal.WithLabelValues(provider, code).Inc()
+			log.Printf("[calendar] sync failed provider=%s user=%s code=%s err=%v", provider, user.ID, code, err)
+			sourceInfo = append(sourceInfo, calendarSourceInfo{Provider: provider, Error: code})
 			failedSources++
 			continue
 		}
-
-		// Convert sync.NewAssignmentInfo to calendar newAssignmentInfo
-		for _, n := range newForProvider {
-			newAssignments = append(newAssignments, newAssignmentInfo{
-				Title:    n.Title,
-				Course:   n.Course,
-				Deadline: n.Deadline,
-				Source:   n.Source,
-			})
+		result := "success"
+		if info.Partial {
+			result = "partial"
 		}
-		info := calendarSourceInfo{Provider: provider, Count: len(assignments), Success: true}
-		if isPartial && partial != nil {
-			info.Partial = true
-			info.FailedCourses = append([]string(nil), partial.FailedCourses...)
-			if partial.Err != nil {
-				info.Error = partial.Err.Error()
-			}
-			if partial.Stats != nil {
-				info.TotalCourseWork = partial.Stats.TotalCourseWork
-				info.SkippedNoDeadline = partial.Stats.SkippedNoDeadline
-				info.SkippedPast = partial.Stats.SkippedPast
-				info.SkippedFarFuture = partial.Stats.SkippedFarFuture
-			}
+		metrics.LMSSyncTotal.WithLabelValues(provider, result).Inc()
+		fetched = append(fetched, records...)
+		for _, n := range created {
+			newAssignments = append(newAssignments, newAssignmentInfo(n))
 		}
 		sourceInfo = append(sourceInfo, info)
 		successfulSources++
-		successPerProvider[provider] = true
 	}
 
 	if successfulSources > 0 {
 		s.MergeAvailableClassCodes(ctx, user.ID, fetched)
 	}
+	return sourceInfo, newAssignments, successfulSources, failedSources
+}
 
-	// Update per-provider timestamps
-	if len(successPerProvider) > 0 {
-		now := time.Now().UTC()
-		updates := make(map[string]interface{})
-		if successPerProvider["moodle"] {
-			updates["moodle_last_synced_at"] = now
+// syncProvider fetches and stores one provider. A panic becomes an error: this
+// runs outside a request, where it would take the whole process down.
+func (s *Service) syncProvider(ctx context.Context, user *models.User, provider string) (info calendarSourceInfo, records []sync.AssignmentRecord, created []sync.NewAssignmentInfo, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
 		}
-		if successPerProvider["google_classroom"] {
-			updates["google_classroom_last_synced_at"] = now
+	}()
+
+	records, err = s.FetchProviderAssignments(ctx, provider, user)
+	info = calendarSourceInfo{Provider: provider, Count: len(records), Success: true}
+	persist := s.syncSvc.PersistAssignments
+	var partial *sync.PartialFetchError
+	if errors.As(err, &partial) {
+		log.Printf("[calendar] partial fetch provider=%s user=%s kept=%d failedCourses=%v err=%v",
+			provider, user.ID, len(records), partial.FailedCourses, partial.Err)
+		// The failed courses were not read, so their stored tasks must not be
+		// treated as gone.
+		persist = s.syncSvc.PersistAssignmentsWithoutStale
+		info.Partial, info.Error = true, "partial"
+		info.FailedCourses = append([]string(nil), partial.FailedCourses...)
+		if partial.Stats != nil {
+			info.TotalCourseWork = partial.Stats.TotalCourseWork
+			info.SkippedNoDeadline = partial.Stats.SkippedNoDeadline
+			info.SkippedPast = partial.Stats.SkippedPast
+			info.SkippedFarFuture = partial.Stats.SkippedFarFuture
 		}
-		// Keep global for backward compat: set to max(now, existing)
-		updates["lms_last_synced_at"] = now
-		if err := s.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
-			log.Printf("[calendar] failed to update per-provider timestamps user=%s err=%v", user.ID, err)
-		}
+	} else if err != nil {
+		return info, nil, nil, err
 	}
 
-	return sourceInfo, newAssignments, successfulSources, failedSources
+	created, err = persist(ctx, user.ID, provider, records, user.CourseAliases)
+	return info, records, created, err
+}
+
+// syncErrorCode maps an error to the code that is stored and sent to clients.
+// The error itself stays in the log.
+func syncErrorCode(err error) string {
+	if errors.Is(err, google.ErrReauthRequired) || errors.Is(err, moodle.ErrNotCalendar) {
+		return models.SyncErrorReauth
+	}
+	return models.SyncErrorFetch
+}
+
+// recordOutcome stores the result of one provider sync. It must also work when
+// the sync failed because its context ended.
+func (s *Service) recordOutcome(ctx context.Context, userID, provider string, syncErr error) {
+	if syncErr != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return // Shutdown, which says nothing about the account.
+	}
+	prefix, lastSynced := "moodle", "moodle_last_synced_at"
+	if provider == "google_classroom" {
+		prefix, lastSynced = "google", "google_classroom_last_synced_at"
+	}
+	now := time.Now().UTC()
+	updates := map[string]interface{}{
+		prefix + "_sync_error": "", prefix + "_sync_failed_at": nil, prefix + "_sync_failures": 0,
+		lastSynced: now, "lms_last_synced_at": now,
+	}
+	if syncErr != nil {
+		updates = map[string]interface{}{
+			prefix + "_sync_error":     syncErrorCode(syncErr),
+			prefix + "_sync_failed_at": now,
+			prefix + "_sync_failures":  gorm.Expr(prefix + "_sync_failures + 1"),
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Updates(updates).Error; err != nil {
+		log.Printf("[calendar] storing the sync outcome failed provider=%s user=%s err=%v", provider, userID, err)
+	}
 }
 
 // MergeAvailableClassCodes adds the class codes found in records to the choices

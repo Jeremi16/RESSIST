@@ -139,6 +139,7 @@ func Verify(db *gorm.DB) error {
 		{"refresh_tokens", "session_started_at"},
 		{"refresh_tokens", "revoked_reason"},
 		{"users", "sync_claimed_until"},
+		{"users", "google_sync_failures"},
 	}
 	for _, c := range required {
 		var exists bool
@@ -391,6 +392,23 @@ func migrations() []Migration {
 				// Users who explicitly chose "[24]" are left alone.
 				return tx.Exec(`UPDATE users SET reminder_hours = '[24,12,6,1]'
 					WHERE reminder_hours IS NULL OR TRIM(reminder_hours) = '' OR TRIM(reminder_hours) = '[]'`).Error
+			},
+		},
+		{
+			// Sync outcome per provider: shown to the user, and used to space
+			// out retries of accounts that keep failing.
+			Version: 7,
+			Name:    "users_sync_outcome",
+			Up: func(tx *gorm.DB) error {
+				for _, provider := range []string{"moodle", "google"} {
+					if err := tx.Exec(`ALTER TABLE users
+						ADD COLUMN IF NOT EXISTS ` + provider + `_sync_error varchar(32) NOT NULL DEFAULT '',
+						ADD COLUMN IF NOT EXISTS ` + provider + `_sync_failed_at timestamptz,
+						ADD COLUMN IF NOT EXISTS ` + provider + `_sync_failures bigint NOT NULL DEFAULT 0`).Error; err != nil {
+						return err
+					}
+				}
+				return nil
 			},
 		},
 	}

@@ -1,6 +1,9 @@
 package middleware
 
 import (
+	"context"
+	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -11,6 +14,10 @@ import (
 type AccessClaims struct {
 	Email string `json:"email"`
 	Name  string `json:"name"`
+	// APIKey and Scopes describe the credential, never part of a JWT. Nil
+	// scopes on an API key mean one from before scopes were enforced.
+	APIKey bool     `json:"-"`
+	Scopes []string `json:"-"`
 	jwt.RegisteredClaims
 }
 
@@ -19,7 +26,8 @@ type TokenParser interface {
 }
 
 type ApiKeyValidator interface {
-	ValidateApiKey(raw string) (*AccessClaims, error)
+	// ValidateApiKey wraps ErrInvalidAPIKey when the key is not usable.
+	ValidateApiKey(ctx context.Context, raw string) (*AccessClaims, error)
 }
 
 const claimsContextKey = "access_claims"
@@ -65,11 +73,19 @@ func APIKeyOrJWT(parser TokenParser, validator ApiKeyValidator) gin.HandlerFunc 
 			}
 		}
 		if rawApiKey != "" {
-			claims, err := validator.ValidateApiKey(rawApiKey)
+			claims, err := validator.ValidateApiKey(c.Request.Context(), rawApiKey)
+			if err != nil && !errors.Is(err, ErrInvalidAPIKey) {
+				// A database failure says nothing about the key; 401 would
+				// make clients throw a working one away.
+				log.Printf("[apikey] validation failed: %v", err)
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "temporarily unavailable"})
+				return
+			}
 			if err != nil {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid api key"})
 				return
 			}
+			claims.APIKey = true
 			c.Set(claimsContextKey, claims)
 			c.Next()
 			return

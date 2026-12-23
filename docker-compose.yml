@@ -44,6 +44,10 @@ services:
       GIN_MODE: release
       BOT_SERVICE_TOKEN: ${BOT_SERVICE_TOKEN:?set BOT_SERVICE_TOKEN in .env}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+      # Enkripsi token Google dan URL Moodle di database (dan di backup-nya).
+      # Buat dengan: openssl rand -hex 32. SIMPAN SALINANNYA: tanpa kunci ini
+      # nilai yang sudah terenkripsi tidak bisa dibaca dan api menolak start.
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:-}
       # TTL sesi. Sebelumnya hanya ada di .env.example dan TIDAK diteruskan
       # ke container, sehingga mengubahnya tidak berefek sama sekali.
       ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-60}
@@ -69,7 +73,8 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-ressist_bot}
       LMS_SYNC_ENABLED: ${LMS_SYNC_ENABLED:-true}
-      LMS_SYNC_CRON: ${LMS_SYNC_CRON:-0 7 * * *}
+      LMS_SYNC_CRON: ${LMS_SYNC_CRON:-*/15 * * * *}
+      LMS_SYNC_INTERVAL_HOURS: ${LMS_SYNC_INTERVAL_HOURS:-6}
       LMS_SYNC_BATCH_SIZE: ${LMS_SYNC_BATCH_SIZE:-200}
       LMS_SYNC_CONCURRENCY: ${LMS_SYNC_CONCURRENCY:-2}
       LMS_SYNC_TIMEOUT_SECONDS: ${LMS_SYNC_TIMEOUT_SECONDS:-90}

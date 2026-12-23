@@ -16,6 +16,7 @@ import (
 
 	"github.com/jeremi16/ressist-api/internal/config"
 	"github.com/jeremi16/ressist-api/internal/models"
+	"github.com/jeremi16/ressist-api/internal/pkg/secretbox"
 	"github.com/jeremi16/ressist-api/internal/shared/middleware"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -294,13 +295,25 @@ func (s *Service) UpsertGoogleTokens(ctx context.Context, userID string, token *
 	if token == nil || strings.TrimSpace(token.AccessToken) == "" {
 		return fmt.Errorf("google access token is missing")
 	}
+	// Map updates skip the GORM serializer, so the values are sealed here.
+	accessToken, err := secretbox.Seal(token.AccessToken)
+	if err != nil {
+		return err
+	}
 	updates := map[string]interface{}{
-		"google_access_token":      token.AccessToken,
+		"google_access_token":      accessToken,
 		"google_classroom_enabled": true,
 		"lms_last_synced_at":       nil,
+		"google_sync_error":        "",
+		"google_sync_failed_at":    nil,
+		"google_sync_failures":     0,
 	}
 	if strings.TrimSpace(token.RefreshToken) != "" {
-		updates["google_refresh_token"] = token.RefreshToken
+		refreshToken, err := secretbox.Seal(token.RefreshToken)
+		if err != nil {
+			return err
+		}
+		updates["google_refresh_token"] = refreshToken
 	}
 	if token.Expiry.IsZero() {
 		updates["google_token_expiry"] = nil

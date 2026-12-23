@@ -31,6 +31,10 @@ type Config struct {
 	GoogleRedirectURL  string
 	AllowedEmailDomain string
 
+	// DataEncryptionKey encrypts stored LMS credentials (32 bytes, hex or
+	// base64). Empty = stored as plain text.
+	DataEncryptionKey string
+
 	JWTAccessSecret      string
 	AccessTokenTTLMinute int
 	RefreshTokenTTLHour  int
@@ -69,8 +73,8 @@ type Config struct {
 	// X-Bot-Token + X-Act-As-User. Empty = bot integration disabled.
 	BotServiceToken string
 
-	ApiKeyPrefix           string
-	ApiKeyMaxPerUser       int
+	ApiKeyPrefix             string
+	ApiKeyMaxPerUser         int
 	ApiKeyRateLimitPerMinute int
 	ApiKeyRateLimitBurst     int
 	// ApiKeyDefaultExpiryDays is applied when a caller creates a key without
@@ -100,10 +104,13 @@ type Config struct {
 	SyncRateLimitPerMinute int
 	SyncRateLimitBurst     int
 
-	LMSSyncEnabled    bool
-	LMSSyncCron       string
-	LMSSyncBatchSize  int
-	LMSSyncConcurrency int
+	LMSSyncEnabled bool
+	LMSSyncCron    string
+	// LMSSyncIntervalHours is how old a sync may get before the next tick
+	// refreshes that user.
+	LMSSyncIntervalHours  int
+	LMSSyncBatchSize      int
+	LMSSyncConcurrency    int
 	LMSSyncTimeoutSeconds int
 
 	// EventRetention* prune old completed/missed events so the events table
@@ -122,8 +129,9 @@ func Load() (*Config, error) {
 
 		Port: getEnv("PORT", "8080"),
 
-		DatabaseURL: getEnv("DATABASE_URL", ""),
-		AutoMigrate: getEnvAsBool("AUTO_MIGRATE", env != "production"),
+		DatabaseURL:       getEnv("DATABASE_URL", ""),
+		DataEncryptionKey: getEnv("DATA_ENCRYPTION_KEY", ""),
+		AutoMigrate:       getEnvAsBool("AUTO_MIGRATE", env != "production"),
 
 		RequestTimeoutSeconds:  getEnvAsInt("REQUEST_TIMEOUT_SECONDS", 15),
 		ShutdownTimeoutSeconds: getEnvAsInt("SHUTDOWN_TIMEOUT_SECONDS", 20),
@@ -136,14 +144,14 @@ func Load() (*Config, error) {
 		GoogleRedirectURL:  getEnv("GOOGLE_REDIRECT_URL", ""),
 		AllowedEmailDomain: getEnv("ALLOWED_EMAIL_DOMAIN", "student.itera.ac.id"),
 
-		JWTAccessSecret:      getEnv("JWT_ACCESS_SECRET", ""),
+		JWTAccessSecret: getEnv("JWT_ACCESS_SECRET", ""),
 		// Access token 60 menit: BFF me-refresh otomatis, user tidak merasakan.
 		// Refresh token 72 jam (3 hari) + sliding: tiap rotasi expiry diperpanjang.
-		AccessTokenTTLMinute: getEnvAsInt("ACCESS_TOKEN_TTL_MINUTES", 60),
-		RefreshTokenTTLHour:  getEnvAsInt("REFRESH_TOKEN_TTL_HOURS", 72),
-		MobileRefreshTokenTTLHour: getEnvAsInt("MOBILE_REFRESH_TOKEN_TTL_HOURS", 720),
+		AccessTokenTTLMinute:        getEnvAsInt("ACCESS_TOKEN_TTL_MINUTES", 60),
+		RefreshTokenTTLHour:         getEnvAsInt("REFRESH_TOKEN_TTL_HOURS", 72),
+		MobileRefreshTokenTTLHour:   getEnvAsInt("MOBILE_REFRESH_TOKEN_TTL_HOURS", 720),
 		RefreshTokenAbsoluteMaxDays: getEnvAsInt("REFRESH_TOKEN_ABSOLUTE_MAX_DAYS", 90),
-		RefreshReuseGraceSeconds: getEnvAsInt("REFRESH_REUSE_GRACE_SECONDS", 30),
+		RefreshReuseGraceSeconds:    getEnvAsInt("REFRESH_REUSE_GRACE_SECONDS", 30),
 
 		FrontendURL:         getEnv("FRONTEND_URL", "http://localhost:3000"),
 		FrontendSuccessPath: getEnv("FRONTEND_SUCCESS_PATH", "/login?auth=success"),
@@ -180,11 +188,12 @@ func Load() (*Config, error) {
 		SyncRateLimitPerMinute: getEnvAsInt("SYNC_RATE_LIMIT_PER_MINUTE", 6),
 		SyncRateLimitBurst:     getEnvAsInt("SYNC_RATE_LIMIT_BURST", 3),
 
-		LMSSyncEnabled:         getEnvAsBool("LMS_SYNC_ENABLED", true),
-		LMSSyncCron:            getEnv("LMS_SYNC_CRON", "0 7 * * *"),
-		LMSSyncBatchSize:       getEnvAsInt("LMS_SYNC_BATCH_SIZE", 200),
-		LMSSyncConcurrency:     getEnvAsInt("LMS_SYNC_CONCURRENCY", 2),
-		LMSSyncTimeoutSeconds:  getEnvAsInt("LMS_SYNC_TIMEOUT_SECONDS", 90),
+		LMSSyncEnabled:        getEnvAsBool("LMS_SYNC_ENABLED", true),
+		LMSSyncCron:           getEnv("LMS_SYNC_CRON", "*/15 * * * *"),
+		LMSSyncIntervalHours:  getEnvAsInt("LMS_SYNC_INTERVAL_HOURS", 6),
+		LMSSyncBatchSize:      getEnvAsInt("LMS_SYNC_BATCH_SIZE", 200),
+		LMSSyncConcurrency:    getEnvAsInt("LMS_SYNC_CONCURRENCY", 2),
+		LMSSyncTimeoutSeconds: getEnvAsInt("LMS_SYNC_TIMEOUT_SECONDS", 90),
 
 		EventRetentionEnabled: getEnvAsBool("EVENT_RETENTION_ENABLED", true),
 		EventRetentionDays:    getEnvAsInt("EVENT_RETENTION_DAYS", 90),
@@ -205,6 +214,30 @@ func Load() (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// Validate rejects a production configuration that still uses the published
+// example secrets: anyone can read those and sign their own tokens.
+func (c *Config) Validate() error {
+	if c.Env != "production" {
+		return nil
+	}
+	for _, secret := range []struct{ name, value string }{
+		{"JWT_ACCESS_SECRET", c.JWTAccessSecret},
+		{"BOT_SERVICE_TOKEN", c.BotServiceToken},
+	} {
+		lower := strings.ToLower(secret.value)
+		if strings.HasPrefix(lower, "replace-with") || strings.HasPrefix(lower, "your-") || lower == "secret" || lower == "changeme" {
+			return fmt.Errorf("%s still has its example value; generate one with: openssl rand -hex 32", secret.name)
+		}
+		if secret.value != "" && len(secret.value) < 32 {
+			log.Printf("warn: %s is shorter than 32 characters; generate a longer one with: openssl rand -hex 32", secret.name)
+		}
+	}
+	if c.DataEncryptionKey == "" {
+		log.Printf("warn: DATA_ENCRYPTION_KEY is not set; Google tokens and Moodle URLs are stored as plain text")
+	}
+	return nil
 }
 
 // SplitCorsOrigins separates raw ALLOWED_ORIGINS entries into http(s) origins

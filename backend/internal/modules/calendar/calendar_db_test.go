@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func icsFeed(events ...[3]string) string {
 	for i, e := range events {
 		fmt.Fprintf(&b, "BEGIN:VEVENT\r\nUID:%d\r\nSUMMARY:%s\r\nCATEGORIES:%s\r\nDTEND:%s\r\nEND:VEVENT\r\n", i, e[0], e[1], e[2])
 	}
-	return b.String()
+	return "BEGIN:VCALENDAR\r\n" + b.String()
 }
 
 func stamp(in time.Duration) string { return time.Now().Add(in).UTC().Format("20060102T150405Z") }
@@ -127,11 +128,17 @@ func TestFailedSyncKeepsCacheAndCooldown(t *testing.T) {
 	db.Create(&models.Event{ID: "e", UserID: user.ID, SyncKey: "moodle:e", Title: "Lama", Source: "moodle", Deadline: time.Now().Add(time.Hour)})
 	res := testhttp.Call(t, h.GetPreview, "", "GET /p?force=true", user.ID, "").Expect(t, 200)
 	source := res.JSON["sources"].([]any)[0].(map[string]any)
-	if res.JSON["total"] != 1.0 || res.JSON["fromCache"] != true || res.JSON["failedSources"] != 1.0 || source["success"] != false || source["error"] == "" {
+	if res.JSON["total"] != 1.0 || res.JSON["fromCache"] != true || res.JSON["failedSources"] != 1.0 || source["success"] != false || source["error"] != models.SyncErrorFetch {
 		t.Errorf("body = %v", res.JSON)
 	}
 	if u := testdb.Reload[models.User](t, db, user.ID); u.LMSLastSyncedAt != nil {
 		t.Error("a failed sync must not start the cooldown")
+	}
+	// The cached view keeps saying that the source is broken.
+	res = testhttp.Call(t, h.GetPreview, "", "GET /p", user.ID, "").Expect(t, 200)
+	source = res.JSON["sources"].([]any)[0].(map[string]any)
+	if res.JSON["failedSources"] != 1.0 || source["success"] != false || source["error"] != models.SyncErrorFetch {
+		t.Errorf("cached = %v", res.JSON)
 	}
 }
 
@@ -197,7 +204,7 @@ func TestRawAndTestPreview(t *testing.T) {
 	user, bare := moodleUser(t, db, nil), testdb.User(t, db, nil)
 
 	raw := testhttp.Call(t, h.GetRaw, "", "GET /r", user.ID, "").Expect(t, 200)
-	if raw.Header().Get("X-Event-Count") != "1" || !strings.HasPrefix(raw.Body.String(), "BEGIN:VEVENT") {
+	if raw.Header().Get("X-Event-Count") != "1" || !strings.HasPrefix(raw.Body.String(), "BEGIN:VCALENDAR") {
 		t.Errorf("raw = %s", raw.Body)
 	}
 	testhttp.Call(t, h.GetRaw, "", "GET /r", bare.ID, "").Expect(t, 400)
@@ -254,5 +261,67 @@ func TestDayLabelForTomorrow(t *testing.T) {
 		if got := dayLabelForTomorrow(tc.deadline, now, tc.deadline.Sub(now)); got != tc.want {
 			t.Errorf("%v = %q, want %q", tc.deadline, got, tc.want)
 		}
+	}
+}
+
+func TestOutcomeIsRecordedPerProvider(t *testing.T) {
+	status, body := 200, "Invalid authentication"
+	db, h := setup(t, func(*http.Request) (int, string) { return status, body }, func(*http.Request) (int, string) { return 401, "x" })
+	user := moodleUser(t, db, func(u *models.User) { u.GoogleClassroomEnabled, u.GoogleAccessToken = true, ptr("t") })
+	both := []string{"moodle", "google_classroom"}
+
+	_, _, ok, failed := h.svc.SyncProviders(context.Background(), user, both)
+	u := testdb.Reload[models.User](t, db, user.ID)
+	if ok != 0 || failed != 2 || u.MoodleSyncError != models.SyncErrorReauth || u.GoogleSyncError != models.SyncErrorReauth || u.GoogleSyncFailedAt == nil {
+		t.Errorf("rejected credentials: ok=%d failed=%d user=%+v", ok, failed, u)
+	}
+	status = 503
+	h.svc.SyncProviders(context.Background(), user, both)
+	if u = testdb.Reload[models.User](t, db, user.ID); u.MoodleSyncError != models.SyncErrorFetch || u.MoodleSyncFailures != 2 {
+		t.Errorf("second failure: %+v", u)
+	}
+	status, body = 200, icsFeed()
+	h.svc.SyncProviders(context.Background(), user, both)
+	u = testdb.Reload[models.User](t, db, user.ID)
+	if u.MoodleSyncError != "" || u.MoodleSyncFailures != 0 || u.MoodleSyncFailedAt != nil || u.MoodleLastSyncedAt == nil || u.GoogleSyncFailures != 3 {
+		t.Errorf("after a success: %+v", u)
+	}
+}
+
+// A sync slower than its request goes on and stores its result; a second
+// request joins it instead of starting another one.
+func TestSlowSyncContinuesInBackground(t *testing.T) {
+	release := make(chan struct{})
+	var fetches atomic.Int64
+	db, h := setup(t, func(*http.Request) (int, string) {
+		fetches.Add(1)
+		<-release
+		return 200, icsFeed([3]string{"T", "C", stamp(time.Hour)})
+	}, down)
+	h.svc.manualWait = 30 * time.Millisecond
+	user := moodleUser(t, db, nil)
+
+	for _, call := range []testhttp.Response{
+		testhttp.Call(t, h.GetPreview, "", "GET /p?force=true", user.ID, ""),
+		testhttp.Call(t, h.TestPreview, "", "POST /p", user.ID, `{"test_moodle":true}`),
+	} {
+		if call.Expect(t, 200); call.JSON["syncInProgress"] != true || call.JSON["fromCache"] != true {
+			t.Errorf("body = %v", call.JSON)
+		}
+	}
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if h.svc.Wait(short) == nil {
+		t.Error("Wait must report a sync that is still running")
+	}
+	close(release)
+	if err := h.svc.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := fetches.Load(); n != 1 {
+		t.Errorf("%d fetches, want 1", n)
+	}
+	if res := testhttp.Call(t, h.GetPreview, "", "GET /p", user.ID, ""); res.JSON["total"] != 1.0 || res.JSON["lastSyncedAt"] == nil {
+		t.Errorf("after the sync: %v", res.JSON)
 	}
 }

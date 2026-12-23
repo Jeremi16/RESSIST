@@ -28,11 +28,18 @@ func (credentials) ParseAccessToken(raw string) (*AccessClaims, error) {
 	return nil, errors.New("bad token")
 }
 
-func (credentials) ValidateApiKey(raw string) (*AccessClaims, error) {
-	if raw == "key" {
+func (credentials) ValidateApiKey(_ context.Context, raw string) (*AccessClaims, error) {
+	switch raw {
+	case "key":
 		return subject("key-user"), nil
+	case "read-key":
+		claims := subject("key-user")
+		claims.Scopes = []string{ScopeRead}
+		return claims, nil
+	case "db-down":
+		return nil, errors.New("connection refused")
 	}
-	return nil, errors.New("bad key")
+	return nil, fmt.Errorf("%w: unknown", ErrInvalidAPIKey)
 }
 
 // serve runs the middleware chain in front of a handler that prints the user.
@@ -80,6 +87,7 @@ func TestAuthenticationChains(t *testing.T) {
 		// A wrong key is an error, not a reason to try the next credential.
 		{"key|jwt", "X-API-Key: nope\nAuthorization: Bearer jwt", "401"},
 		{"key|jwt", "", "401"},
+		{"key|jwt", "X-API-Key: db-down", "503"},
 		{"bot|key|jwt", "X-Bot-Token: bot-secret\nX-Act-As-User: u9", "u9"},
 		{"bot|key|jwt", "X-Bot-Token: bot-secret", "401"},
 		{"bot|key|jwt", "X-Bot-Token: nope\nX-Act-As-User: u9", "401"},
@@ -101,6 +109,72 @@ func TestAuthenticationChains(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s with %q = %s, want %s", tc.chain, tc.headers, got, tc.want)
 		}
+	}
+}
+
+func TestScopes(t *testing.T) {
+	var c credentials
+	auth := BotOrAPIKeyOrJWT(c, c, "bot")
+	full := func(c *gin.Context) { c.Header("X-Full", fmt.Sprint(HasFullAccess(c))) }
+	for _, tc := range []struct {
+		headers, scope string
+		code           int
+		full           string
+	}{
+		{"X-API-Key: read-key", ScopeRead, 200, "false"},
+		{"X-API-Key: read-key", ScopeSync, 403, "false"},
+		{"X-API-Key: key", ScopeSync, 200, "true"},
+		{"X-API-Key: read-key", ScopeAssignmentsWrite, 403, "false"},
+		{"X-API-Key: key", ScopeAssignmentsWrite, 403, "true"},
+		{"Authorization: Bearer jwt", ScopeAssignmentsWrite, 200, "true"},
+		{"X-Bot-Token: bot\nX-Act-As-User: u", ScopeAssignmentsWrite, 200, "true"},
+		{"Authorization: Bearer jwt", ScopeSync, 200, "true"},
+		{"X-Bot-Token: bot\nX-Act-As-User: u", ScopeSync, 200, "true"},
+	} {
+		w := serve(tc.headers, auth, full, RequireScope(tc.scope))
+		if w.Code != tc.code || w.Header().Get("X-Full") != tc.full {
+			t.Errorf("%+v = %d, full %s", tc, w.Code, w.Header().Get("X-Full"))
+		}
+	}
+	for stored, want := range map[string]string{"": "[] true", "[]": "[] true", `["read"]`: "[read] false", "garbage": "[] false"} {
+		scopes := ParseScopes(stored)
+		if got := fmt.Sprint(scopes, scopes == nil); got != want {
+			t.Errorf("%q = %s, want %s", stored, got, want)
+		}
+	}
+}
+
+func TestRefreshRateLimit(t *testing.T) {
+	limit := RefreshRateLimit("refresh_token", 1, 1, AuthRateLimit(1, 1))
+	for i, step := range []struct {
+		headers string
+		want    int
+	}{
+		{"X-Refresh-Token: a", 200},
+		{"X-Refresh-Token: a", 429},
+		{"Cookie: refresh_token=a", 429},
+		// Another user behind the same address.
+		{"Cookie: refresh_token=b", 200},
+		{"", 200},
+		{"", 429},
+	} {
+		w := serve(step.headers, limit)
+		if w.Code != step.want {
+			t.Errorf("step %d = %d, want %d", i, w.Code, step.want)
+		}
+		if after := w.Header().Get("Retry-After"); (w.Code == 429) != (after == "60") {
+			t.Errorf("step %d: Retry-After = %q", i, after)
+		}
+	}
+}
+
+func TestLimiterSizeIsBounded(t *testing.T) {
+	l := newIPRateLimiter(1, 1, time.Hour)
+	for i := 0; i < maxVisitors+10; i++ {
+		l.allow(fmt.Sprint(i))
+	}
+	if len(l.visitors) != maxVisitors {
+		t.Errorf("visitors = %d", len(l.visitors))
 	}
 }
 

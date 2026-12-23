@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	_ "github.com/jeremi16/ressist-api/internal/pkg/secretbox" // registers the "secret" serializer
 	"gorm.io/gorm"
 )
 
@@ -25,10 +26,10 @@ type User struct {
 	TelegramVerifyCode     *string    `gorm:"column:telegram_verify_code;index"`
 	TelegramVerifyExpires  *time.Time `gorm:"column:telegram_verify_expires"`
 	MoodleEnabled          bool       `gorm:"column:moodle_enabled;default:false"`
-	MoodleCalendarURL      *string    `gorm:"column:moodle_calendar_url"`
+	MoodleCalendarURL      *string    `gorm:"column:moodle_calendar_url;serializer:secret"`
 	GoogleClassroomEnabled bool       `gorm:"column:google_classroom_enabled;default:false"`
-	GoogleAccessToken      *string    `gorm:"column:google_access_token"`
-	GoogleRefreshToken     *string    `gorm:"column:google_refresh_token"`
+	GoogleAccessToken      *string    `gorm:"column:google_access_token;serializer:secret"`
+	GoogleRefreshToken     *string    `gorm:"column:google_refresh_token;serializer:secret"`
 	GoogleTokenExpiry      *time.Time `gorm:"column:google_token_expiry"`
 	ReminderHours          string     `gorm:"column:reminder_hours;default:'[24,12,6,1]'"`
 	MorningBriefing        bool       `gorm:"column:morning_briefing;default:false"`
@@ -41,6 +42,15 @@ type User struct {
 	LMSLastSyncedAt        *time.Time `gorm:"column:lms_last_synced_at"`
 	MoodleLastSyncedAt     *time.Time `gorm:"column:moodle_last_synced_at;index"`
 	GoogleLastSyncedAt     *time.Time `gorm:"column:google_classroom_last_synced_at;index"`
+	// Outcome of the last sync per provider. The error is one of the SyncError
+	// codes, empty after a success. Failures counts consecutive failures and
+	// spaces out the retries.
+	MoodleSyncError    string     `gorm:"column:moodle_sync_error;size:32;not null;default:''"`
+	MoodleSyncFailedAt *time.Time `gorm:"column:moodle_sync_failed_at"`
+	MoodleSyncFailures int        `gorm:"column:moodle_sync_failures;not null;default:0"`
+	GoogleSyncError    string     `gorm:"column:google_sync_error;size:32;not null;default:''"`
+	GoogleSyncFailedAt *time.Time `gorm:"column:google_sync_failed_at"`
+	GoogleSyncFailures int        `gorm:"column:google_sync_failures;not null;default:0"`
 	// SyncClaimedUntil marks a user as being synced by one replica. A claimed
 	// user is skipped by other replicas until the claim expires. Needed because
 	// SELECT ... FOR UPDATE SKIP LOCKED releases its locks when the statement
@@ -49,6 +59,14 @@ type User struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
+
+// Values of MoodleSyncError and GoogleSyncError.
+const (
+	// SyncErrorReauth means the user has to connect the provider again.
+	SyncErrorReauth = "reauth_required"
+	// SyncErrorFetch is any other failure; the next sync may succeed.
+	SyncErrorFetch = "fetch_failed"
+)
 
 func (u *User) BeforeCreate(_ *gorm.DB) error {
 	if u.ID == "" {

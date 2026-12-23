@@ -37,8 +37,3 @@ func New(db *gorm.DB, cfg *config.Config) (*Module, error) {
 func (m *Module) SetCalendarProvider(p CalendarProvider) {
 	m.Handler.SetCalendarProvider(p)
 }
-
-// SetSyncService injects a custom sync service into the handler.
-func (m *Module) SetSyncService(s CalendarSyncService) {
-	m.Handler.SetSyncService(s)
-}

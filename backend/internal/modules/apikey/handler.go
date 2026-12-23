@@ -21,6 +21,8 @@ func NewHandler(svc *Service) *Handler {
 type createRequest struct {
 	Name          string `json:"name" binding:"required"`
 	ExpiresInDays *int   `json:"expires_in_days"`
+	// Scopes defaults to ["read"].
+	Scopes []string `json:"scopes"`
 }
 
 type keyResponse struct {
@@ -90,13 +92,15 @@ func (h *Handler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
 		return
 	}
-	record, raw, err := h.svc.Create(c.Request.Context(), userID, req.Name, req.ExpiresInDays)
+	record, raw, err := h.svc.Create(c.Request.Context(), userID, req.Name, req.ExpiresInDays, req.Scopes...)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidName):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid name (1-64 chars)"})
 		case errors.Is(err, ErrInvalidExpiry):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid expires_in_days (1-365)"})
+		case errors.Is(err, ErrInvalidScope):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scopes (allowed: " + strings.Join(middleware.GrantableScopes, ", ") + ")"})
 		case errors.Is(err, ErrTooManyKeys):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		default:

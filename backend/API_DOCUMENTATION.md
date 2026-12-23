@@ -75,6 +75,8 @@ Trigger sinkronisasi LMS untuk user yang sudah login. Fetch & persist per provid
 
 ---
 
+Sync yang belum selesai dalam ±12 detik dilanjutkan di server: respons `200 {"synced":false,"message":"sync_in_progress","in_progress":true}`. `preview?force=true` mengembalikan cache dengan `"syncInProgress": true`.
+
 ## User Endpoints
 
 `GET /v1/user` `Bearer` **atau** `X-API-Key`; mutasi `Bearer` only (via BFF).
@@ -96,6 +98,9 @@ Body semua optional:
 ```
 `400 {"error":"invalid whatsapp number"|"invalid moodle calendar url"}`
 
+### `DELETE /v1/user` — `Bearer` only
+Menghapus akun beserta tugas, sesi, dan API key, lalu mencabut izin di Google. Tidak bisa dibatalkan. Body: `{"confirm_email": "<email akun>"}`. `400` bila email tidak cocok.
+
 ### `POST /v1/user/google/disconnect` — `Bearer` only
 Clear tokens + hapus `events WHERE source=google_classroom` → `200 {"success":true}`
 
@@ -112,7 +117,8 @@ CRUD alias. Body `{"original_name":"Pemro","alias":"Pemrograman"}`.
 ### `GET /v1/assignments` — `Bearer` | `X-API-Key` | `X-Bot-Token+X-Act-As-User`
 List tugas terfilter (muted/class/keyword), `ORDER deadline ASC`. Bot & API key support.
 
-### `POST /v1/assignments/complete` — `Bearer` | `X-Bot-Token+X-Act-As-User`
+### `POST /v1/assignments/complete` — `Bearer` | `X-API-Key` (scope `assignments:write`) | `X-Bot-Token+X-Act-As-User`
+Tugas `google_classroom` → `400` (read-only).
 Body `{"assignment_id":"uuid"}` → `200 {"success":true,"message":"Assignment marked as completed","completed_at":"..."}`
 
 ---
@@ -140,11 +146,14 @@ Keduanya sender-only (aman multi-replica); polling lives in `bot/` (`bot/README.
 
 ### Manage via website — JWT required
 
-*   `POST /v1/api-keys` `{name 1-64, expires_in_days 1-3650 optional omit=never}` → `201 {"id","name","prefix":"rsk_abc123","api_key":"rsk_... (sekali)","expires_at","created_at"}`
+*   `POST /v1/api-keys` `{name 1-64, expires_in_days 1-365 optional omit=90, scopes optional omit=["read"]}` → `201 {"id","name","prefix":"rsk_abc123","api_key":"rsk_... (sekali)","expires_at","created_at"}`
 *   `GET /v1/api-keys` → `{"keys":[{"id","name","prefix","expires_at","last_used_at","revoked_at","created_at"}]}`
 *   `DELETE /v1/api-keys/:id` → `{"success":true}`
 
 Max 5 aktif/user. Rate 60/min per prefix bucket 15m.
+
+### Scope
+`POST /v1/api-keys` menerima `scopes`: `read` (semua endpoint GET), `sync` (`POST /v1/calendar/test`, `preview?force=true`), dan `assignments:write` (`POST /v1/assignments/complete`). Izin tidak saling mencakup dan tidak bisa diubah setelah key dibuat. Tanpa `scopes`, key baru hanya `read`. Key lama (`[]`) tetap bisa membaca dan sync, tetapi tidak menandai selesai. Scope kurang → `403 {"error":"insufficient scope","required_scope":"sync"}`. `GET /v1/user` lewat key ber-scope tidak memuat `moodle_calendar_url`.
 
 ### Pakai API key (tanpa website)
 

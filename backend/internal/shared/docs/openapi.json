@@ -104,7 +104,21 @@
                   },
                   "expires_in_days": {
                     "type": "integer",
-                    "description": "Null = never, 1-3650"
+                    "description": "1-365; default 90"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "read",
+                        "sync",
+                        "assignments:write"
+                      ]
+                    },
+                    "default": [
+                      "read"
+                    ]
                   }
                 }
               }
@@ -175,10 +189,13 @@
     },
     "/v1/assignments/complete": {
       "post": {
-        "summary": "Mark assignment complete",
+        "summary": "Mark assignment complete (API key needs scope assignments:write)",
         "security": [
           {
             "bearerAuth": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "requestBody": {
@@ -208,6 +225,9 @@
           },
           "404": {
             "description": "not found"
+          },
+          "403": {
+            "description": "The API key lacks the assignments:write scope"
           }
         }
       }
@@ -332,6 +352,10 @@
                     },
                     "message": {
                       "type": "string"
+                    },
+                    "in_progress": {
+                      "type": "boolean",
+                      "description": "The sync continues on the server; read the cached preview later"
                     }
                   }
                 }
@@ -485,11 +509,17 @@
                     "nextRefreshAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "syncInProgress": {
+                      "type": "boolean"
                     }
                   }
                 }
               }
             }
+          },
+          "403": {
+            "description": "The API key lacks the sync scope (force=true)"
           }
         }
       }
@@ -522,6 +552,9 @@
         "responses": {
           "200": {
             "description": "Test result"
+          },
+          "403": {
+            "description": "The API key lacks the sync scope"
           }
         }
       }
@@ -640,7 +673,8 @@
                       "type": "boolean"
                     },
                     "moodle_calendar_url": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Omitted (null) for API keys with scopes"
                     },
                     "google_classroom_enabled": {
                       "type": "boolean"
@@ -669,6 +703,22 @@
                     },
                     "created_at": {
                       "type": "string"
+                    },
+                    "moodle_sync_error": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "reauth_required",
+                        "fetch_failed"
+                      ]
+                    },
+                    "google_classroom_sync_error": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "reauth_required",
+                        "fetch_failed"
+                      ]
                     }
                   }
                 }
@@ -696,9 +746,6 @@
                   },
                   "whatsapp_enabled": {
                     "type": "boolean"
-                  },
-                  "telegram_chat_id": {
-                    "type": "string"
                   },
                   "telegram_enabled": {
                     "type": "boolean"
@@ -736,6 +783,44 @@
         "responses": {
           "200": {
             "description": "Updated user settings"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Permanently delete the account and all its data",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirm_email"
+                ],
+                "properties": {
+                  "confirm_email": {
+                    "type": "string",
+                    "description": "The account's own email address"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account deleted"
+          },
+          "400": {
+            "description": "confirm_email does not match"
+          },
+          "401": {
+            "description": "Unauthorized"
           }
         }
       }

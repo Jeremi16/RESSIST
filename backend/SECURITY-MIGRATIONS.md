@@ -306,3 +306,19 @@ ditulis dengan menambah `tmpfs` sementara:
 jadi kegagalan biasanya berasal dari library yang menulis cache — tambahkan
 `tmpfs` untuk path yang disebut di log, jangan matikan `read_only`.
 
+---
+
+## Enkripsi kredensial (`DATA_ENCRYPTION_KEY`)
+
+Token Google dan URL Moodle dienkripsi (AES-256-GCM) bila kunci ini diisi. Tanpa kunci, api tetap berjalan dan memberi peringatan di log.
+
+1. Ambil backup database.
+2. Jalankan migrasi, lalu deploy versi ini ke **semua** replika **tanpa** kunci dan pastikan sehat. Versi lama tidak bisa membaca nilai terenkripsi.
+3. Buat kunci: `openssl rand -hex 32`. Simpan salinannya di password manager, terpisah dari backup.
+4. Isi `DATA_ENCRYPTION_KEY` dan restart. Data lama dienkripsi otomatis; jumlahnya tercatat di log.
+
+Kunci hilang atau salah: api menolak start. Pengguna harus menghubungkan ulang Google dan Moodle bila kunci tidak bisa dipulihkan.
+
+**Rollback ke versi lama:** hentikan api, jalankan `docker compose run --rm api migrate decrypt-secrets` dengan kunci masih terisi, baru jalankan versi lama.
+
+Backup yang dibuat sebelum langkah 4 masih berisi teks biasa. Hapus setelah tidak diperlukan.

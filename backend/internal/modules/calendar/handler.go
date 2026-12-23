@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -58,7 +59,8 @@ func (h *Handler) GetRaw(c *gin.Context) {
 	}
 	raw, err := h.svc.MoodleClient().FetchMoodleCalendar(c.Request.Context(), *user.MoodleCalendarURL)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch moodle calendar", "details": err.Error()})
+		log.Printf("[calendar] raw calendar fetch failed user=%s err=%v", userID, err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch moodle calendar", "details": syncErrorCode(err)})
 		return
 	}
 	// Also parse to count, for quick sanity
@@ -154,25 +156,33 @@ func (h *Handler) syncAndBuildResponse(c *gin.Context, user *models.User, provid
 		return h.buildResponse(c, user, providers, nil, true, sortBy)
 	}
 
-	sourceInfo, newAssignments, successfulSources, failedSources := h.svc.SyncProviders(c.Request.Context(), user, providers)
-	fromCache := successfulSources == 0
+	result, done := h.svc.syncDetached(c.Request.Context(), user, providers)
+	if !done {
+		response, err := h.buildResponse(c, user, providers, nil, true, sortBy)
+		if err != nil {
+			return nil, err
+		}
+		response["syncInProgress"] = true
+		response["newAssignments"] = []newAssignmentInfo{}
+		response["newAssignmentsCount"] = 0
+		return response, nil
+	}
+	fromCache := result.succeeded == 0
 
 	// Per-provider timestamps are now updated inside Service.SyncProviders.
 	// Keep in-memory user timestamps in sync for response.
-	if successfulSources > 0 {
+	if result.succeeded > 0 {
 		now := time.Now().UTC()
 		user.LMSLastSyncedAt = &now
 	}
 
-	response, err := h.buildResponse(c, user, providers, sourceInfo, fromCache, sortBy)
+	response, err := h.buildResponse(c, user, providers, result.sources, fromCache, sortBy)
 	if err != nil {
 		return nil, err
 	}
 
-	response["successfulSources"] = successfulSources
-	response["failedSources"] = failedSources
-	response["newAssignments"] = newAssignments
-	response["newAssignmentsCount"] = len(newAssignments)
+	response["newAssignments"] = result.created
+	response["newAssignmentsCount"] = len(result.created)
 	return response, nil
 }
 
@@ -189,15 +199,21 @@ func (h *Handler) buildResponse(c *gin.Context, user *models.User, providers []s
 	// Parse course aliases and apply them to previews
 	aliases := coursealias.Parse(user.CourseAliases)
 	previews := h.convertEventsToPreviews(events, aliases)
-	sourceInfo := h.buildSourceInfo(providers, events, sourceInfoOverride)
+	sourceInfo := h.buildSourceInfo(user, providers, events, sourceInfoOverride)
+	successful := 0
+	for _, source := range sourceInfo {
+		if source.Success {
+			successful++
+		}
+	}
 	nextRefreshAt := h.calculateNextRefreshAt(user)
 
 	return gin.H{
 		"events":            previews,
 		"sources":           sourceInfo,
 		"total":             len(previews),
-		"successfulSources": len(sourceInfo),
-		"failedSources":     0,
+		"successfulSources": successful,
+		"failedSources":     len(sourceInfo) - successful,
 		"fromCache":         fromCache,
 		"sortBy":            sortBy,
 		"lastSyncedAt":      user.LMSLastSyncedAt,
@@ -242,21 +258,26 @@ func (h *Handler) convertEventsToPreviews(events []models.Event, aliases map[str
 	return previews
 }
 
-// buildSourceInfo builds source info list.
-func (h *Handler) buildSourceInfo(providers []string, events []models.Event, override []calendarSourceInfo) []calendarSourceInfo {
+// buildSourceInfo builds source info list. Without a fresh result it reports
+// the stored outcome of the last sync, so a broken connection stays visible.
+func (h *Handler) buildSourceInfo(user *models.User, providers []string, events []models.Event, override []calendarSourceInfo) []calendarSourceInfo {
 	if override != nil {
 		return override
 	}
 
 	sourceInfo := make([]calendarSourceInfo, 0, len(providers))
 	for _, provider := range providers {
+		syncError := user.MoodleSyncError
+		if provider == "google_classroom" {
+			syncError = user.GoogleSyncError
+		}
 		count := 0
 		for _, event := range events {
 			if event.Source == provider {
 				count++
 			}
 		}
-		sourceInfo = append(sourceInfo, calendarSourceInfo{Provider: provider, Count: count, Success: true})
+		sourceInfo = append(sourceInfo, calendarSourceInfo{Provider: provider, Count: count, Success: syncError == "", Error: syncError})
 	}
 	return sourceInfo
 }
