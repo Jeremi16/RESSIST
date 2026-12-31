@@ -14,35 +14,71 @@ import {
 } from "@/components/DocsLayout";
 import { docsSidebar } from "@/components/docs-sidebar";
 
-const APK_VERSION = "v0.4.1";
-const APK_NAME = "ressist-0.4.1-code17-release.apk";
+const APK_VERSION = "v0.4.7";
+const APK_NAME = "ressist-0.4.7-code23-release.apk";
 const APK_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${APK_VERSION}/${APK_NAME}`;
-const APK_SIZE = "3.13 MB";
-const APK_RELEASED = "4 Oktober 2026";
+const APK_SIZE = "3.78 MB";
+const APK_RELEASED = "4 November 2026";
 const APK_MIN_ANDROID = "Android 8.0 atau lebih tinggi";
+
+const V046_VERSION = "v0.4.6";
+const V046_NAME = "ressist-0.4.6-code22-release.apk";
+const V046_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V046_VERSION}/${V046_NAME}`;
+const V046_SIZE = "3.78 MB";
+const V046_RELEASED = "4 November 2026";
+
+const V045_VERSION = "v0.4.5";
+const V045_NAME = "ressist-0.4.5-code21-release.apk";
+const V045_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V045_VERSION}/${V045_NAME}`;
+const V045_SIZE = "3.78 MB";
+const V045_RELEASED = "3 November 2026";
+
+const V044_VERSION = "v0.4.4";
+const V044_NAME = "ressist-0.4.4-code20-release.apk";
+const V044_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V044_VERSION}/${V044_NAME}`;
+const V044_SIZE = "3.16 MB";
+const V044_RELEASED = "28 Oktober 2026";
+
+const V043_VERSION = "v0.4.3";
+const V043_NAME = "ressist-0.4.3-code19-release.apk";
+const V043_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V043_VERSION}/${V043_NAME}`;
+const V043_SIZE = "3.16 MB";
+const V043_RELEASED = "28 Oktober 2026";
+
+const V042_VERSION = "v0.4.2";
+const V042_NAME = "ressist-0.4.2-code18-release.apk";
+const V042_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V042_VERSION}/${V042_NAME}`;
+const V042_SIZE = "3.13 MB";
+const V042_RELEASED = "28 Oktober 2026";
+
+const V041_VERSION = "v0.4.1";
+const V041_NAME = "ressist-0.4.1-code17-release.apk";
+const V041_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V041_VERSION}/${V041_NAME}`;
+const V041_SIZE = "3.13 MB";
+const V041_RELEASED = "4 Oktober 2026";
 
 const V040_VERSION = "v0.4.0";
 const V040_NAME = "ressist-0.4.0-code16-release.apk";
 const V040_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V040_VERSION}/${V040_NAME}`;
-const V040_SIZE = "3.44 MB";
+const V040_SIZE = "3.45 MB";
 const V040_RELEASED = "29 September 2026";
 
 const V039_VERSION = "v0.3.9";
 const V039_NAME = "ressist-0.3.9-code15-release.apk";
 const V039_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V039_VERSION}/${V039_NAME}`;
-const V039_SIZE = "3.44 MB";
+const V039_SIZE = "3.45 MB";
 const V039_RELEASED = "29 September 2026";
 
 const V038_VERSION = "v0.3.8";
 const V038_NAME = "ressist-0.3.8-code14-release.apk";
 const V038_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V038_VERSION}/${V038_NAME}`;
-const V038_SIZE = "3.44 MB";
+const V038_SIZE = "3.45 MB";
 const V038_RELEASED = "29 September 2026";
 
 const V037_VERSION = "v0.3.7";
 const V037_NAME = "ressist-0.3.7-code13-release.apk";
 const V037_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V037_VERSION}/${V037_NAME}`;
-const V037_SIZE = "3.44 MB";
+const V037_SIZE = "3.45 MB";
 const V037_RELEASED = "29 September 2026";
 
 const V036_VERSION = "v0.3.6";
@@ -85,7 +121,7 @@ const V030_VERSION = "v0.3.0";
 const V030_NAME = "ressist-0.3.0-code6-release.apk";
 const V030_PATH = `https://github.com/Jeremi16/RESSIST-MOBILE/releases/download/${V030_VERSION}/${V030_NAME}`;
 const V030_SIZE = "3.44 MB";
-const V030_RELEASED = "20 September 2026";
+const V030_RELEASED = "21 September 2026";
 
 const V023_VERSION = "v0.2.3";
 const V023_NAME = "ressist-0.2.3-code5-release.apk";
@@ -127,19 +163,115 @@ type ReleaseEntry = {
 // cukup tambah 1 objek di sini; sidebar + section ikut otomatis.
 const RELEASES: ReleaseEntry[] = [
   {
-    id: "v0-4-1",
+    id: "v0-4-7",
     version: APK_VERSION,
     fileName: APK_NAME,
     filePath: APK_PATH,
     size: APK_SIZE,
     released: APK_RELEASED,
+    title: "Statistik Progres Tugas",
+    description: `Versi terbaru aplikasi Android (${APK_MIN_ANDROID}). Lihat progres tugasmu dari menu Lainnya → Statistik. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
+    highlights: [
+      "Layar baru Lainnya → Statistik: jumlah dan persentase tugas yang selesai serta yang selesai tepat waktu.",
+      "Jumlah tugas yang terlewat dan yang jatuh tempo dalam 7 hari ke depan.",
+      "Rincian progres per mata kuliah, diurutkan dari yang paling banyak terlewat.",
+      `Ringan — hanya sekitar ${APK_SIZE}.`,
+    ],
+  },
+  {
+    id: "v0-4-6",
+    version: V046_VERSION,
+    fileName: V046_NAME,
+    filePath: V046_PATH,
+    size: V046_SIZE,
+    released: V046_RELEASED,
+    title: "Tunda Pengingat 1 Jam",
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). Pengingat tugas kini bisa ditunda langsung dari notifikasinya. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
+    highlights: [
+      "Tombol Ingatkan lagi 1 jam di notifikasi pengingat tugas.",
+      "Saat pengingat muncul lagi, sisa waktu ke deadline dihitung ulang.",
+      "Tugas yang sudah selesai tidak diingatkan lagi.",
+      `Ringan — hanya sekitar ${V046_SIZE}.`,
+    ],
+  },
+  {
+    id: "v0-4-5",
+    version: V045_VERSION,
+    fileName: V045_NAME,
+    filePath: V045_PATH,
+    size: V045_SIZE,
+    released: V045_RELEASED,
+    title: "Widget Tugas Terdekat",
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). Tugas terdekat kini bisa dilihat dari home screen tanpa membuka aplikasi. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
+    highlights: [
+      "Widget home screen berisi sampai 5 tugas dengan deadline terdekat, lengkap dengan mata kuliah dan sisa waktunya.",
+      "Isi widget ikut diperbarui saat aplikasi sinkron di latar belakang.",
+      "Ketuk widget untuk membuka aplikasi.",
+      `Ringan — hanya sekitar ${V045_SIZE}.`,
+    ],
+  },
+  {
+    id: "v0-4-4",
+    version: V044_VERSION,
+    fileName: V044_NAME,
+    filePath: V044_PATH,
+    size: V044_SIZE,
+    released: V044_RELEASED,
+    title: "Info Server & Maintenance",
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). Aplikasi kini memberi tahu saat server bermasalah, dan UTS/UAS tidak lagi masuk daftar tugas. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
+    highlights: [
+      "Layar khusus saat server tidak bisa dihubungi, sedang maintenance, atau HP tidak ada internet, dengan cek ulang otomatis tiap 30 detik.",
+      "Tombol Pakai data offline untuk tetap membuka data yang tersimpan di HP.",
+      "UTS dan UAS tidak lagi tampil di daftar tugas, pengingat, dan bot Telegram.",
+      `Ringan — hanya sekitar ${V044_SIZE}.`,
+    ],
+  },
+  {
+    id: "v0-4-3",
+    version: V043_VERSION,
+    fileName: V043_NAME,
+    filePath: V043_PATH,
+    size: V043_SIZE,
+    released: V043_RELEASED,
+    title: "Detail Tugas dari Notifikasi",
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). Notifikasi pengingat kini bisa ditekan dan langsung membuka tugasnya. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
+    highlights: [
+      "Halaman baru Detail Tugas: deadline, kelas, sumber, dan deskripsi tugas.",
+      "Tekan notifikasi pengingat atau kartu di tab Tugas untuk membukanya.",
+      "Tandai selesai atau buka tugas di LMS/Classroom langsung dari halaman detail.",
+      `Ringan — hanya sekitar ${V043_SIZE}.`,
+    ],
+  },
+  {
+    id: "v0-4-2",
+    version: V042_VERSION,
+    fileName: V042_NAME,
+    filePath: V042_PATH,
+    size: V042_SIZE,
+    released: V042_RELEASED,
+    title: "Update Lebih Aman",
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). File update kini diperiksa keasliannya sebelum dipasang. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
+    highlights: [
+      "Ukuran dan SHA-256 file APK dicocokkan dengan data rilis; update dibatalkan kalau tidak cocok.",
+      "Unduhan update yang masih berjalan dilanjutkan saat aplikasi dibuka ulang, tidak diulang dari awal.",
+      "Tombol Nanti menunda popup versi yang sama selama 24 jam.",
+      `Ringan — hanya sekitar ${V042_SIZE}.`,
+    ],
+  },
+  {
+    id: "v0-4-1",
+    version: V041_VERSION,
+    fileName: V041_NAME,
+    filePath: V041_PATH,
+    size: V041_SIZE,
+    released: V041_RELEASED,
     title: "Popup Pembaruan Otomatis",
-    description: `Versi terbaru aplikasi Android (${APK_MIN_ANDROID}). Setiap ada versi baru, aplikasi langsung menampilkan popup saat dibuka — tidak perlu cek manual ke Lainnya → Tentang. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). Setiap ada versi baru, aplikasi langsung menampilkan popup saat dibuka — tidak perlu cek manual ke Lainnya → Tentang. Update langsung dari aplikasi atau timpa versi lama, tidak perlu uninstall.`,
     highlights: [
       "Popup versi baru muncul otomatis setiap aplikasi dibuka (maksimal 1x sehari, bisa pilih Nanti).",
       "Tombol Update Sekarang mengunduh dan memasang langsung dari dalam aplikasi.",
       "Logo aplikasi kini mengikuti file logo utama repo (lebih tajam, ukuran unduhan lebih kecil).",
-      `Ringan — hanya sekitar ${APK_SIZE}.`,
+      `Ringan — hanya sekitar ${V041_SIZE}.`,
     ],
   },
   {
@@ -307,13 +439,13 @@ const RELEASES: ReleaseEntry[] = [
     size: V030_SIZE,
     released: V030_RELEASED,
     title: "Sinkronisasi Otomatis",
-    description: `Versi terbaru aplikasi Android (${APK_MIN_ANDROID}). Update langsung timpa versi lama, tidak perlu uninstall.`,
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). Update langsung timpa versi lama, tidak perlu uninstall.`,
     highlights: [
       "Sinkronisasi otomatis berkala: tiap 1/3/6/12 jam atau manual, selalu force Moodle & Classroom.",
       "Layar baru Lainnya → Sinkronisasi: jadwal, mode WiFi-only, status, dan tombol sync manual.",
       "Notifikasi saat ada tugas baru + status Terakhir sync di Ringkasan.",
       "Pengaturan sync pindah dari tab Pengingat; tombol Manual kini full-width.",
-      `Ringan — hanya sekitar ${APK_SIZE}.`,
+      `Ringan — hanya sekitar ${V030_SIZE}.`,
     ],
   },
   {
@@ -324,12 +456,12 @@ const RELEASES: ReleaseEntry[] = [
     size: V023_SIZE,
     released: V023_RELEASED,
     title: "Cek Pembaruan Otomatis",
-    description: `Versi terbaru aplikasi Android (${APK_MIN_ANDROID}). Update langsung timpa versi lama, tidak perlu uninstall.`,
+    description: `Versi aplikasi Android (${APK_MIN_ANDROID}). Update langsung timpa versi lama, tidak perlu uninstall.`,
     highlights: [
       "Cek Pembaruan di Tentang: aplikasi tahu sendiri kalau ada versi baru.",
       "Notifikasi otomatis + unduh dan install langsung dari aplikasi.",
       "Tampilan Tentang baru: Versi, Cek Pembaruan, dan Yang Baru.",
-      `Ringan — hanya sekitar ${APK_SIZE}.`,
+      `Ringan — hanya sekitar ${V023_SIZE}.`,
     ],
   },
   {
@@ -504,9 +636,7 @@ export default function ChangeLog() {
             {LATEST.title}
           </h2>
           <p className="font-serif text-white/60 text-sm leading-relaxed max-w-2xl">
-            Sesi tidak lagi hilang saat sinyal tidak stabil atau server sibuk,
-            login tetap terjaga saat sinkron latar belakang, dan web tidak
-            lagi tiba-tiba kembali ke login setelah pemakaian aktif.
+            {LATEST.description}
           </p>
         </motion.div>
 

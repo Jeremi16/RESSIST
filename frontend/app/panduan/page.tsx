@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { DocsLayout } from "@/components/DocsLayout";
 import { docsSidebar } from "@/components/docs-sidebar";
+import { useLatestRelease } from "@/lib/latest-release";
 
 const STEPS = [
   {
@@ -35,9 +36,10 @@ const SIDEBAR = docsSidebar([
 ]);
 
 export default function Panduan() {
+  const { version } = useLatestRelease();
   return (
     <DocsLayout
-      versionLabel="v0.2.2"
+      versionLabel={version}
       downloadHref="/app#stabil"
       sidebar={SIDEBAR}
     >

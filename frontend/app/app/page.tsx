@@ -30,9 +30,9 @@ const SIDEBAR = docsSidebar([
 ]);
 
 const CHANGELOG = [
-  "Popup versi baru otomatis setiap aplikasi dibuka — tidak perlu cek manual.",
-  "Tombol Update Sekarang mengunduh dan memasang langsung dari dalam aplikasi.",
-  "Logo aplikasi mengikuti file logo utama repo: lebih tajam, ukuran lebih kecil.",
+  "Layar baru Lainnya → Statistik: jumlah dan persentase tugas yang selesai serta yang selesai tepat waktu.",
+  "Jumlah tugas yang terlewat dan yang jatuh tempo dalam 7 hari ke depan.",
+  "Rincian progres per mata kuliah, diurutkan dari yang paling banyak terlewat.",
 ];
 
 const INSTALL_STEPS = [
