@@ -11,13 +11,17 @@ import (
 
 var (
 	bracketedRe = regexp.MustCompile(`\[([A-Za-z0-9_-]{1,8})\]|\(([A-Za-z0-9_-]{1,8})\)`)
-	// UTS/UAS dari LMS bukan tugas yang dikumpulkan; jangan tampil sebagai tugas.
+	// Jadwal UTS/UAS dari LMS bukan tugas yang dikumpulkan; jangan tampil sebagai tugas.
 	examTitleRe = regexp.MustCompile(`(?i)\b(uts|uas)\b|ujian\s+(tengah|akhir)\s+semester|mid\s*-?\s*(term|semester)\s+exam|final\s+exam`)
+	// Judul yang menyebut UTS/UAS tetapi berisi sesuatu yang dikumpulkan, misalnya
+	// "Pengumpulan Laporan Proyek UAS". Menyembunyikannya membuat deadline terlewat.
+	submissionTitleRe = regexp.MustCompile(`(?i)\b(tugas|penugasan|tubes|pengumpulan|kumpul(kan)?|submit|submission|upload|unggah|laporan|report|makalah|paper|proposal|esai|essay|proyek|project|presentasi|ppt|kuis|quiz)\b|take[\s-]*home`)
 )
 
-// IsExamTitle reports whether an event title is an exam (UTS/UAS), not an assignment.
+// IsExamTitle reports whether an event title is an exam (UTS/UAS), not an
+// assignment. A title that also names something to hand in is an assignment.
 func IsExamTitle(title string) bool {
-	return examTitleRe.MatchString(title)
+	return examTitleRe.MatchString(title) && !submissionTitleRe.MatchString(title)
 }
 
 // ParseArray reads a stored JSON array of strings.
