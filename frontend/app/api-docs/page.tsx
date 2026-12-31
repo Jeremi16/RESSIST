@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { DocsLayout } from "@/components/DocsLayout";
 import { docsSidebar } from "@/components/docs-sidebar";
+import { PUBLIC_API_URL } from "@/lib/public-api-url";
 import {
   KeyRound,
   Copy,
@@ -150,7 +151,7 @@ export default function Docs() {
             <Link2 className="size-4" /> Base URL & Header Umum
           </h2>
           <div className="space-y-2">
-            <CopyBlock text="https://ressist-api.nodryx.com" label="Production" />
+            <CopyBlock text={PUBLIC_API_URL} label="Production" />
             <CopyBlock text="http://localhost:8080" label="Local" />
           </div>
           <div className="bg-[#F5F5F5] rounded-none p-3 flex items-start gap-2">
@@ -224,7 +225,7 @@ export default function Docs() {
               </span>
               <div className="flex-1 min-w-0 space-y-2">
                 <p className="font-serif text-sm font-medium text-black">Cek tugas via curl</p>
-                <CopyBlock text={'curl -H "X-API-Key: rsk_xxx" https://ressist-api.nodryx.com/v1/assignments'} />
+                <CopyBlock text={`curl -H "X-API-Key: rsk_xxx" ${PUBLIC_API_URL}/v1/assignments`} />
               </div>
             </li>
             <li className="flex gap-3">
@@ -234,10 +235,10 @@ export default function Docs() {
               <div className="flex-1 min-w-0 space-y-2">
                 <p className="font-serif text-sm font-medium text-black">Coba endpoint lain</p>
                 <CopyBlock
-                  text={'curl -H "X-API-Key: rsk_xxx" "https://ressist-api.nodryx.com/v1/calendar/preview?sort=deadline_asc"'}
+                  text={`curl -H "X-API-Key: rsk_xxx" "${PUBLIC_API_URL}/v1/calendar/preview?sort=deadline_asc"`}
                 />
-                <CopyBlock text={'curl -H "X-API-Key: rsk_xxx" https://ressist-api.nodryx.com/v1/courses'} />
-                <CopyBlock text={'curl -H "X-API-Key: rsk_xxx" https://ressist-api.nodryx.com/v1/user'} />
+                <CopyBlock text={`curl -H "X-API-Key: rsk_xxx" ${PUBLIC_API_URL}/v1/courses`} />
+                <CopyBlock text={`curl -H "X-API-Key: rsk_xxx" ${PUBLIC_API_URL}/v1/user`} />
               </div>
             </li>
           </ol>
@@ -332,11 +333,11 @@ export default function Docs() {
             text={`# simpan key di env
 export API_KEY="rsk_xxx"
 # tugas mendatang
-curl -s -H "X-API-Key: $API_KEY" https://ressist-api.nodryx.com/v1/assignments | jq '.[].title'
+curl -s -H "X-API-Key: $API_KEY" ${PUBLIC_API_URL}/v1/assignments | jq '.[].title'
 # kalender terlewat vs mendatang (via assignment deadline)
-curl -s -H "X-API-Key: $API_KEY" https://ressist-api.nodryx.com/v1/calendar/preview | jq .events
+curl -s -H "X-API-Key: $API_KEY" ${PUBLIC_API_URL}/v1/calendar/preview | jq .events
 # alternatif header
-curl -s -H "Authorization: ApiKey $API_KEY" https://ressist-api.nodryx.com/v1/courses | jq`}
+curl -s -H "Authorization: ApiKey $API_KEY" ${PUBLIC_API_URL}/v1/courses | jq`}
           />
           <div className="bg-black text-white rounded-none p-5 space-y-2">
             <p className="font-serif text-sm font-semibold">Butuh bantuan?</p>

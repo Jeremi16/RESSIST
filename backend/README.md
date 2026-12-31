@@ -1,6 +1,6 @@
 # ressist-api — Go Backend
 
-> Stateless Go API untuk auth, agregasi LMS (Moodle + Google Classroom), dan notifikasi. Deploy di `ressist-api.nodryx.com` (Coolify / Docker Compose).
+> Stateless Go API untuk auth, agregasi LMS (Moodle + Google Classroom), dan notifikasi. Deploy di `ressist-api.jsx.qzz.io` (Coolify / Docker Compose).
 
 **Stack:** Go 1.27 · Gin · GORM (Postgres) · JWT (access 15m + refresh 30d) · Prometheus · cron (LMS sync)
 
@@ -210,7 +210,7 @@ Core: [`app/`](internal/app/README.md) · [`config/`](internal/config/README.md)
 Set redirect URI di Google Cloud Console ke:
 
 ```
-https://ressist-api.nodryx.com/v1/auth/google/callback
+https://ressist-api.jsx.qzz.io/v1/auth/google/callback
 # legacy alias juga aktif: /auth/google/callback
 ```
 

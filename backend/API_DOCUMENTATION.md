@@ -1,6 +1,6 @@
 # Ressist API Documentation
 
-> Base: Production `https://ressist-api.nodryx.com` · Local `http://localhost:8080` · OpenAPI `GET /openapi.json` & `GET /v1/openapi.json`
+> Base: Production `https://ressist-api.jsx.qzz.io` · Local `http://localhost:8080` · OpenAPI `GET /openapi.json` & `GET /v1/openapi.json`
 
 ## Daftar Isi
 
@@ -160,11 +160,11 @@ Max 5 aktif/user. Rate 60/min per prefix bucket 15m.
 ```bash
 # buat key sekali via Dashboard → API Keys
 
-curl -H "X-API-Key: rsk_xxx" https://ressist-api.nodryx.com/v1/assignments
-curl -H "Authorization: ApiKey rsk_xxx" https://ressist-api.nodryx.com/v1/assignments
-curl -H "X-API-Key: rsk_xxx" "https://ressist-api.nodryx.com/v1/calendar/preview?sort=deadline_asc"
-curl -H "X-API-Key: rsk_xxx" https://ressist-api.nodryx.com/v1/courses
-curl -H "X-API-Key: rsk_xxx" https://ressist-api.nodryx.com/v1/user
+curl -H "X-API-Key: rsk_xxx" https://ressist-api.jsx.qzz.io/v1/assignments
+curl -H "Authorization: ApiKey rsk_xxx" https://ressist-api.jsx.qzz.io/v1/assignments
+curl -H "X-API-Key: rsk_xxx" "https://ressist-api.jsx.qzz.io/v1/calendar/preview?sort=deadline_asc"
+curl -H "X-API-Key: rsk_xxx" https://ressist-api.jsx.qzz.io/v1/courses
+curl -H "X-API-Key: rsk_xxx" https://ressist-api.jsx.qzz.io/v1/user
 ```
 
 BFF proxy: `GET/POST /api/api-keys` dan `DELETE /api/api-keys/:id`.

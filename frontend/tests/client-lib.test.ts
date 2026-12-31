@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { docsSidebar } from "../components/docs-sidebar";
 import { FALLBACK_NAME, FALLBACK_RELEASE, FALLBACK_SHA256, FALLBACK_SIZE_BYTES, FALLBACK_VERSION, fetchLatest, formatDate, formatSize } from "../lib/latest-release";
+import { PUBLIC_API_URL } from "../lib/public-api-url";
 import { cn } from "../lib/utils";
 import { apiFetch } from "../src/lib/api-client";
 import { mapErrorToMessage } from "../src/lib/login-errors";
@@ -130,4 +131,9 @@ test("small helpers", () => {
   expect(cn("px-2", false && "x", "px-4")).toBe("px-4");
   const groups = docsSidebar([{ label: "A", to: "#a" }]);
   expect(groups.find((g) => g.title === "Di halaman ini")!.links).toEqual([{ label: "A", to: "#a", anchor: true }]);
+});
+
+test("contoh curl memakai domain API yang sama dengan aplikasi Android rilis", () => {
+  const gradle = readFileSync(new URL("../../mobile-kmp/androidApp/build.gradle.kts", import.meta.url), "utf8");
+  expect(gradle).toContain(`"\\"${PUBLIC_API_URL}\\""`);
 });
