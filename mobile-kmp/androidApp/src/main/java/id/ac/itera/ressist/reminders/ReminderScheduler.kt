@@ -134,8 +134,11 @@ class ReminderScheduler(
         }
     }
 
-    /** Rebuild the whole alarm set from current server data + prefs. */
-    suspend fun rescheduleAll(now: Instant = Clock.System.now()) {
+    /**
+     * Rebuild the whole alarm set from current server data + prefs.
+     * Returns false when the data could not be loaded and nothing was rebuilt.
+     */
+    suspend fun rescheduleAll(now: Instant = Clock.System.now()): Boolean {
         // Ambil data dulu: alarm lama baru dibuang bila penggantinya sudah ada.
         // Kalau tidak, satu sync saat offline menghapus semua pengingat.
         val user = runCatching { users.get() }.getOrNull()
@@ -143,7 +146,7 @@ class ReminderScheduler(
         if (user != null && buckets != null) cancelAlarms()
         // Penundaan tetap dipasang; tugasnya dicek saat berbunyi.
         restoreSnoozes(buckets?.upcoming?.map { it.id }?.toSet())
-        if (user == null || buckets == null) return
+        if (user == null || buckets == null) return false
         buckets.upcoming.take(MAX_TASKS).forEach { task ->
             // Skip sentinel deadlines (backend rows without a deadline):
             // toEpochMilliseconds() overflows on them and AlarmManager
@@ -166,6 +169,7 @@ class ReminderScheduler(
         if (user.morningBriefing) {
             scheduleMorningBriefing(now, buckets)
         }
+        return true
     }
 
     /**

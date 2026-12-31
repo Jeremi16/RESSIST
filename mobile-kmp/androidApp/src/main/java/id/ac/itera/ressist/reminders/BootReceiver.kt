@@ -12,7 +12,8 @@ import org.koin.core.context.GlobalContext
 
 /**
  * After reboot, alarms are gone — re-enqueue a sync to rebuild them.
- * Hormati mode Manual: jika user mematikan auto-sync, jangan jadwalkan ulang.
+ * Mode Manual hanya mematikan auto-sync, bukan pengingat: alarm tetap
+ * dibangun ulang, tetapi tanpa menghubungi LMS.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -28,8 +29,12 @@ class BootReceiver : BroadcastReceiver() {
                     return@launch
                 }
                 val prefs: SyncPrefs = koin.get()
-                if (prefs.intervalOnce() == SyncPrefs.MANUAL) return@launch
-                koin.get<SyncManager>().syncNow(notify = false)
+                val syncManager: SyncManager = koin.get()
+                if (prefs.intervalOnce() == SyncPrefs.MANUAL) {
+                    syncManager.rebuildAlarms()
+                } else {
+                    syncManager.syncNow(notify = false)
+                }
             } catch (_: Exception) {
             } finally {
                 pending.finish()

@@ -22,8 +22,10 @@ import org.koin.core.component.inject
  * GET /v1/calendar/preview?force=true bila sync gagal → rebuild alarm →
  * catat lastSuccess/lastFail → notif tugas baru (dedup via SyncPrefs).
  * No-op silenc saat logout (SessionExpired) agar tidak retry loop.
- * No-op silenc saat cooldown aktif (429) karena sync & preview berbagi satu
- * budget di backend — retry tidak akan berhasil sampai jendela cooldown lewat.
+ * Saat cooldown aktif (429) sync tidak di-retry karena sync & preview berbagi
+ * satu budget di backend, tetapi alarm tetap dibangun ulang: setelah HP
+ * restart semua alarm hilang, dan data tugas tidak ikut kena cooldown.
+ * Dengan [KEY_ALARMS_ONLY], LMS tidak dihubungi sama sekali (mode Manual).
  */
 class SyncWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params), KoinComponent {
@@ -33,6 +35,7 @@ class SyncWorker(context: Context, params: WorkerParameters) :
         const val ONE_SHOT = "ressist-sync-once"
         const val TAG_SYNC = "ressist-sync"
         const val KEY_NOTIFY = "notify"
+        const val KEY_ALARMS_ONLY = "alarms_only"
         private const val MAX_NOTIFY = 5
     }
 
@@ -44,6 +47,8 @@ class SyncWorker(context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result {
         val notify = inputData.getBoolean(KEY_NOTIFY, true)
         val now = System.currentTimeMillis()
+
+        if (inputData.getBoolean(KEY_ALARMS_ONLY, false)) return rebuildAlarmsOnly()
 
         // 1. Force LMS — sumber utama newAssignments.
         val sync = runCatching { auth.sync() }
@@ -80,7 +85,9 @@ class SyncWorker(context: Context, params: WorkerParameters) :
             // /v1/calendar/test — jadi fallback di bawah pasti juga kena 429.
             // Ini kondisi terminal: retry hanya membuang request + baterai
             // + wake lock, dan memperpanjang cooldown berikutnya.
-            // Data cache masih valid, alarm lokal tidak perlu diubah.
+            // Alarm tetap dibangun ulang: setelah restart semuanya hilang.
+            runCatching { scheduler.rescheduleAll() }
+            TugasWidget.refresh(applicationContext)
             return Result.success()
         }
 
@@ -98,12 +105,25 @@ class SyncWorker(context: Context, params: WorkerParameters) :
         }
         if (fallbackErr is RateLimitedException) {
             // Sama seperti di atas: cooldown, bukan gangguan jaringan.
+            runCatching { scheduler.rescheduleAll() }
+            TugasWidget.refresh(applicationContext)
             return Result.success()
         }
 
         // 3. Keduanya gagal (offline/server) — catat + retry terbatas.
+        // Data tugas mungkin masih bisa diambil; bila tidak, alarm lama tetap.
+        runCatching { scheduler.rescheduleAll() }
         runCatching { prefs.setLastFail(now) }
         return if (runAttemptCount < 3) Result.retry() else Result.success()
+    }
+
+    /** Setelah restart di mode Manual: pasang alarm lagi tanpa sync LMS. */
+    private suspend fun rebuildAlarmsOnly(): Result {
+        if (!auth.hasSession()) return Result.success()
+        val rebuilt = runCatching { scheduler.rescheduleAll() }.getOrDefault(false)
+        if (!rebuilt && runAttemptCount < 3) return Result.retry()
+        TugasWidget.refresh(applicationContext)
+        return Result.success()
     }
 
     private suspend fun handleNewAssignments(

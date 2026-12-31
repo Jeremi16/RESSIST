@@ -63,6 +63,21 @@ class SyncManager(
         wm().enqueueUniqueWork(SyncWorker.ONE_SHOT, ExistingWorkPolicy.REPLACE, request)
     }
 
+    /**
+     * Bangun ulang alarm lokal tanpa sync LMS. Butuh jaringan karena pengaturan
+     * pengingat tidak disimpan offline. KEEP: sync yang sudah antre juga
+     * membangun ulang alarm, jadi tidak perlu diganti.
+     */
+    fun rebuildAlarms() {
+        val request = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+            .addTag(SyncWorker.TAG_SYNC)
+            .setInputData(workDataOf(SyncWorker.KEY_ALARMS_ONLY to true))
+            .build()
+        wm().enqueueUniqueWork(SyncWorker.ONE_SHOT, ExistingWorkPolicy.KEEP, request)
+    }
+
     /** Dipanggil saat logout: hentikan sync berkala + one-shot tertunda. */
     fun cancelAll() {
         wm().cancelUniqueWork(SyncWorker.PERIODIC)
